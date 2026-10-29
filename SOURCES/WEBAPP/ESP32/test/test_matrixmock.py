@@ -230,6 +230,18 @@ def test_bad_filter_file_lists_errors(url):
     assert json.loads(body)['errors']
 
 
+def test_filter_file_into_a_filter_only_input_channel_takes_slots_only(url):
+    slots = ('aurora-filter 1\nfs 48000\nname Sub\nPEQ f=120 gain=-4 Q=2.5\n'
+             '  0.9985462343948549 -1.9918756592939013 0.99357518797515521 -1.9918756592939013 0.99212142237001\n')
+    status, body = call(url, '/matrix/filterfile?ch=bus&idx=2&preset=0', slots)
+    assert status == 200, body
+    bus = json.loads(body)['buses'][2]
+    assert bus['name'] == 'Sub' and bus['used'] == 1
+    status, body = call(url, '/matrix/filterfile?ch=bus&idx=2&preset=0', slots.replace('name Sub', 'gain 3 dB'))
+    assert status == 400
+    assert json.loads(body)['errors'] == ['line 3: this Input channel has no gain (only 0 dB)']
+
+
 def test_preset_switch_keeps_edits(url):
     call(url, '/matrix', {'ch': 'out', 'idx': 6, 'name': 'Sub', 'preset': 0})
     assert call(url, '/preset', {'pre': 2})[0] == 200

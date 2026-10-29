@@ -598,8 +598,12 @@ class Matrix:
         """POST /matrix/filterfile: the Filter file as one patch (filterFilePatch()). Raises EditError or FilterFileError."""
         if ch not in ('bus', 'out'):
             raise af.FilterFileError(['unknown channel kind'])
-        row = af.parse(text, bus=ch == 'bus', biquads=self.nbiquad, max_delay_samples=self.maxdly, fs=FS)
-        patch = {'ch': ch, 'idx': idx, 'preset': preset, 'gain': row['gain'], 'gainBypass': False}
+        filter_only = self.filter_only(ch == 'bus', idx)
+        row = af.parse(text, bus=ch == 'bus', biquads=self.nbiquad, max_delay_samples=self.maxdly, fs=FS,
+                       no_gain=filter_only)
+        patch = {'ch': ch, 'idx': idx, 'preset': preset}
+        if not filter_only:
+            patch.update(gain=row['gain'], gainBypass=False)
         if row['name'] is not None:
             patch['name'] = row['name']
         if ch == 'out':
