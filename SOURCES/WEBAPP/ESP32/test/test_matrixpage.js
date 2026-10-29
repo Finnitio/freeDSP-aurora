@@ -71,11 +71,11 @@ async function main() {
   context.cf = { fs: 48000, bq: [[1, 0, 0, 0, 0]] };
   context.view = { ch: "bus", idx: 0 };
   assert.strictEqual(context.mag(1000), 12,
-    "a Bus with no active filtering plots its positive Channel gain");
+    "an Input channel with no active filtering plots its positive Channel gain");
 
   context.view = { ch: "out", idx: 0 };
   assert.strictEqual(context.mag(1000), -7.5,
-    "an Output with no active filtering plots its negative Channel gain");
+    "an Output channel with no active filtering plots its negative Channel gain");
   context.st.outs[0].gainBypass = true;
   assert.strictEqual(context.mag(1000), 0,
     "gain bypass plots unity without clearing the stored gain");
@@ -114,7 +114,7 @@ async function main() {
   context.coeffs = realCoeffs;
   context.plot = () => {};
   context.document.getElementById = () => ({ innerHTML: "", textContent: "", style: {} });
-  context.st.buses[0].name = "Bus 1";
+  context.st.buses[0].name = "Input 1";
   Object.assign(context.st.outs[0], { name: "Out 1", delayUs: 0, delaySamples: 0, delayMm: 0 });
   let reply;
   context.fetch = (url) => {
@@ -139,7 +139,26 @@ async function main() {
   await presetNameTests();
   await presetTestTests();
   evaluationTests();
+  namingTests();
   console.log("matrix page tests passed");
+}
+
+// ---- Naming (GLOSSARY): the page says Input channels and Output channels, never Bus.
+// The visible text is what is left of the HTML once tags and attribute values are dropped.
+function visibleText(html) { return html.replace(/<[^>]*>/g, " "); }
+function namingTests() {
+  const main = header.match(/<div id="main">([\s\S]*?)\n<\/div>\n<div id="flt"/);
+  const headings = [...main[1].matchAll(/<h2>(.*?)<\/h2>/g)].map((m) => m[1]);
+  assert.deepStrictEqual(headings.slice(0, 2), ["Input channels", "Output channels"]);
+  context.document.getElementById = element;
+  context.document.activeElement = null;
+  context.draw = realDraw;
+  context.view = null;
+  context.st = sample();
+  context.draw();
+  for (const id of ["buslinks", "buses", "outlinks", "outs"])
+    assert(!/\bBus/.test(visibleText(element(id).innerHTML)), id + " shows no Bus: " + element(id).innerHTML);
+  assert(!/\bBus/.test(visibleText(main[1])), "the matrix page markup shows no Bus");
 }
 
 // ---- Commit: text fields send on Enter, Tab or click outside, never while typing.
@@ -199,9 +218,9 @@ function sample() {
     preset: 2, gainmin: -80, gainmax: 12, delaymax: 1920, slopemin: 0.1, slopemax: 1.5,
     types: ["peq"], choices: [{ t: "peq", c: 1 }],
     peq: { fmin: 20, fmax: 20000, qmin: 0.1, qmax: 20, gmin: -24, gmax: 12 },
-    sources: [{ v: 0, n: "In 1" }], routes: ["Bus 1"], spdifopts: [], spdifout: 0,
+    sources: [{ v: 0, n: "In 1" }], routes: ["Input 1"], spdifopts: [], spdifout: 0,
     links: { bus: { id: "bus" }, outs: [{ id: "A" }] },
-    buses: [{ name: "Bus 1", source: 0, link: "", mute: false, gain: 0, gainBypass: false,
+    buses: [{ name: "Input 1", source: 0, link: "", mute: false, gain: 0, gainBypass: false,
       used: 0, budget: 10, free: 10, slots: [] }],
     outs: [{ name: "Out 1", route: 0, link: "", mute: false, gain: -6, gainBypass: false,
       polarity: false, delayUs: 0, delaySamples: 0, delayMm: 0, delayBypass: false,
@@ -623,11 +642,11 @@ async function filterFileTests() {
 
   // A rejected file: every error is listed (escaped), the Channel stays as shown.
   context.importFilter("x");
-  held(res(false, 400, JSON.stringify({ errors: ["line 3: a Bus has no delay", 'line 5: unknown line "<b>"'] })));
+  held(res(false, 400, JSON.stringify({ errors: ["line 3: an Input channel has no delay", 'line 5: unknown line "<b>"'] })));
   await settle();
   assert.strictEqual(els.msg.textContent, "Filter file rejected");
   assert.strictEqual(els.ferr.innerHTML,
-    "<li>line 3: a Bus has no delay</li><li>line 5: unknown line &quot;&lt;b>&quot;</li>");
+    "<li>line 3: an Input channel has no delay</li><li>line 5: unknown line &quot;&lt;b>&quot;</li>");
   assert.strictEqual(input("tgout0").value, "-3", "a rejected file keeps the shown Channel");
   sent.length = 0;
   context.send("out", 0, { mute: true });

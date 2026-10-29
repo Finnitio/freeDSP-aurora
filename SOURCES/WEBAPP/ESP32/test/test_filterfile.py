@@ -167,7 +167,7 @@ def test_invalid_lines_are_rejected_with_their_line_number(n):
 
 
 def test_a_bus_has_no_delay_and_no_polarity():
-    assert errors('bus_delay_polarity') == ['line 3: a Bus has no delay', 'line 4: a Bus has no polarity']
+    assert errors('bus_delay_polarity') == ['line 3: an Input channel has no delay', 'line 4: an Input channel has no polarity']
 
 
 def test_the_plugin_delay_limit_applies():

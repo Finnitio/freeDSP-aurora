@@ -58,10 +58,10 @@ button:disabled{opacity:.4}
 <div id="main">
 <div class="row"><div id="presets" class="row" style="margin:0"></div><span id="pname"></span><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
 <div class="row"><span class="lbl">Vol</span><input type="range" id="vol" class="gain" min="-80" max="0" step="0.5" value="-60" oninput="sendVol(this.value)"><span class="gv" id="volv"></span></div>
-<h2>Buses</h2>
+<h2>Input channels</h2>
 <div id="buslinks"></div>
 <div id="buses"></div>
-<h2>Outputs</h2>
+<h2>Output channels</h2>
 <div id="outlinks"></div>
 <div id="outs"></div>
 <h2>SPDIF out</h2>
@@ -255,7 +255,7 @@ function opts(list,sel,val,txt){
 }
 function linkOpts(ch,sel){
   var ids=ch=="bus"?["","bus"]:["","A","B","C","D"];
-  return ids.map(function(id){var name=id=="bus"?"Bus link":id||"No link";
+  return ids.map(function(id){var name=id=="bus"?"Input link":id||"No link";
     return "<option value='"+id+"'"+(id==sel?" selected":"")+">"+name+"</option>";}).join("");
 }
 function row(ch,idx,c,sel){
@@ -272,7 +272,7 @@ function sendLink(id,key,value){
 }
 function linkPanel(scope,l){
   var keys=["mute","filters","gain","delay"],names=["Mute","Filters","Gain","Delay"];
-  return "<div class='row linkset'><b>"+(scope=="bus"?"Bus link":l.id)+"</b>"+keys.map(function(k,i){
+  return "<div class='row linkset'><b>"+(scope=="bus"?"Input link":l.id)+"</b>"+keys.map(function(k,i){
     var disabled=scope=="bus"&&k=="delay";
     return "<button"+(disabled?" disabled":"")+" class='"+(l[k]?"on":"")+"' onclick=\"sendLink('"+l.id+"','"+k+"',"+!l[k]+")\">"+names[i]+"</button>";
   }).join("")+"</div>";
@@ -364,7 +364,7 @@ function orderSel(i,s){
     return "<option value='"+j+"'"+(o.d==s.design&&o.o==s.order?" selected":"")+(o.c<=s.avail?"":" disabled")+">"+cname(o)+" ("+o.c+")</option>";}).join("")+"</select>";
 }
 function sendTop(f){send(view.ch,view.idx,f);}
-// gain block (all Channels), polarity and delay (Outputs only)
+// gain block (all Channels), polarity and delay (Output channels only)
 function topHtml(c){
   var h="<div class='slot'><div class='row'><b class='name'>Gain</b>"
    +"<button class='mute"+(c.gainBypass?" on":"")+"' onclick='sendTop({gainBypass:"+!c.gainBypass+"})'>Bypass</button></div>"

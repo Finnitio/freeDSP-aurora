@@ -431,7 +431,7 @@ bool Parser::channelLine( int n, const std::string& key, const std::vector<Tok>&
   {
     const bool ok = toks.size() == 3 && is( toks[2], "ms" ) && number( toks[1], v );
     if( lim_.bus )
-      err( n, "a Bus has no delay" );
+      err( n, "an Input channel has no delay" );
     else if( !ok )
       err( n, "delay is written \"delay <number> ms\"" );
     else
@@ -446,7 +446,7 @@ bool Parser::channelLine( int n, const std::string& key, const std::vector<Tok>&
   else
   {
     if( lim_.bus )
-      err( n, "a Bus has no polarity" );
+      err( n, "an Input channel has no polarity" );
     else if( is( rest, "normal" ) || is( rest, "inverted" ) )
       row_.inverted = is( rest, "inverted" );
     else

@@ -452,7 +452,7 @@ void MatrixModel::reset( void )
   for( int b = 0; b < nbus_; b++ )
   {
     char buf[16];
-    snprintf( buf, sizeof( buf ), "Bus %d", b + 1 );
+    snprintf( buf, sizeof( buf ), "Input %d", b + 1 );
     bus_[b].name = buf;
     bus_[b].mute = false;
     bus_[b].gain = 0.0f;
@@ -706,7 +706,7 @@ std::string MatrixModel::applyLinkGroup( JsonObject patch, uint32_t nowMs )
       return std::string( "unknown field " ) + key;
     if( !kv.value().is<bool>() ) return std::string( key ) + " must be true or false";
     const bool v = kv.value().as<bool>();
-    if( isBus && v && !aspect->onBuses ) return "Buses have no delay link";
+    if( isBus && v && !aspect->onBuses ) return "Input channels have no delay link";
     next.*( aspect->flag ) = v;
     touched = true;
   }
@@ -1195,9 +1195,9 @@ std::string MatrixModel::stateJson( void ) const
     s["v"] = (long)sourceCode( n );
   }
   JsonArray routes = doc.createNestedArray( "routes" );
-  routes.add( "Bus 1" );
-  routes.add( "Bus 2" );
-  routes.add( "Bus 1+2" );
+  routes.add( "Input 1" );
+  routes.add( "Input 2" );
+  routes.add( "Input 1+2" );
   JsonObject links = doc.createNestedObject( "links" );
   JsonObject busLink = links.createNestedObject( "bus" );
   busLink["id"] = "bus"; busLink["mute"] = busLink_.mute; busLink["filters"] = busLink_.filters;

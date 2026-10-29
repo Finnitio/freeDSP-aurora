@@ -150,7 +150,7 @@ static void theChannelsLimitsApply()
   r = import(m, "out", 0, std::string(kHead) + "delay 10 ms\n");
   assert(r.errors.size() == 1 && r.errors[0] == "line 3: delay 10 ms outside 0 to 5 ms");
   r = import(m, "bus", 1, std::string(kHead) + "delay 1 ms\npolarity inverted\n");
-  assert(r.errors.size() == 2 && r.errors[0] == "line 3: a Bus has no delay");
+  assert(r.errors.size() == 2 && r.errors[0] == "line 3: an Input channel has no delay");
 
   r = import(m, "bus", 1, std::string(kHead) + "name Sub\ngain 2 dB\n" + kPeq);
   assert(r.status == MATRIX_EDIT_OK);

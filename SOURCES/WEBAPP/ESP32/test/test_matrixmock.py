@@ -70,6 +70,14 @@ def test_state_has_what_the_page_reads(url):
     assert 'avail' in out['slots'][0]
 
 
+def test_names_say_input_and_output_channels(url):
+    s = state(url)
+    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2']
+    assert [b['name'] for b in s['buses']] == ['Input 1', 'Input 2']
+    status, body = call(url, '/matrix', {'linkGroup': 'bus', 'delay': True, 'preset': 0})
+    assert status == 400 and 'Input channels have no delay link' in body
+
+
 def test_patch_is_checked_like_the_firmware(url):
     assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'gain': -6.5, 'preset': 0})[0] == 200
     assert state(url)['outs'][1]['gain'] == -6.5

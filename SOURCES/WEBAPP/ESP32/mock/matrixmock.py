@@ -43,7 +43,7 @@ MAX_DELAY = 1920
 OUT_LINKS = 4
 NUMPRESETS = 4
 TYPES = ['peq', 'hp', 'lp', 'lshelf', 'hshelf', 'phase']
-ROUTES = ['Bus 1', 'Bus 2', 'Bus 1+2']
+ROUTES = ['Input 1', 'Input 2', 'Input 1+2']
 MAX_ORDER = 8
 PORT_ANALOG, PORT_USB, PORT_EXP, PORT_SPDIF, PORT_OUT = 0, 1, 2, 4, 5
 
@@ -177,7 +177,7 @@ class Matrix:
         self.out_links = [{'mute': False, 'filters': False, 'gain': False, 'delay': False} for _ in range(OUT_LINKS)]
         ch = {'mute': False, 'gain': 0.0, 'gainBypass': False, 'polarity': False, 'delay': 0, 'delayBypass': False,
               'link': -1, 'slots': []}
-        self.buses = [dict(copy.deepcopy(ch), name='Bus %d' % (b + 1), sel=source_code(b)) for b in range(self.nbus)]
+        self.buses = [dict(copy.deepcopy(ch), name='Input %d' % (b + 1), sel=source_code(b)) for b in range(self.nbus)]
         self.outs = [dict(copy.deepcopy(ch), name='Output %d' % (o + 1), sel=0, mute=True) for o in range(self.nout)]
 
     # -- JSON as the firmware sends it
@@ -429,7 +429,7 @@ class Matrix:
                 raise EditError('unknown field ' + key)
             v = self.boolean(key, v)
             if is_bus and v and key == 'delay':
-                raise EditError('Buses have no delay link')
+                raise EditError('Input channels have no delay link')
             if not is_bus or key != 'delay':
                 nxt[key] = v
             touched = True

@@ -1,8 +1,8 @@
 # Filter file, version 1
 
-A Filter file describes the Filter row of one Channel (a Bus or an Output of the matrix
-Plugin): its filters, gain, delay, polarity and name. External design software writes it, and
-Aurora imports it into one Channel.
+A Filter file describes the Filter row of one Channel (an Input channel or an Output channel
+of the matrix Plugin): its filters, gain, delay, polarity and name. External design software
+writes it, and Aurora imports it into one Channel.
 
 The reference implementation is `SOURCES/filterfile/aurorafilter.py`
 (`python aurorafilter.py check FILE`). The test vectors in `SOURCES/filterfile/vectors.json`
@@ -63,11 +63,11 @@ is rejected. After that come, in any order:
 |---|---|---|
 | `name <text>` | Channel name: the rest of the line, trimmed | 1–16 bytes UTF-8, no control characters |
 | `gain <number> dB` | Channel gain | −80 to +12 dB |
-| `delay <number> ms` | Delay, rounded to whole samples (`floor(ms · 48 + 0.5)`); **Outputs only** | 0 to 40 ms, or the Plugin's smaller limit |
-| `polarity normal\|inverted` | Polarity; **Outputs only** | |
+| `delay <number> ms` | Delay, rounded to whole samples (`floor(ms · 48 + 0.5)`); **Output channels only** | 0 to 40 ms, or the Plugin's smaller limit |
+| `polarity normal\|inverted` | Polarity; **Output channels only** | |
 | a filter block | see below | |
 
-The `name`, `gain`, `delay` and `polarity` lines may each appear at most once. On a Bus,
+The `name`, `gain`, `delay` and `polarity` lines may each appear at most once. On an Input channel,
 `delay` and `polarity` are errors.
 
 ## Filter blocks

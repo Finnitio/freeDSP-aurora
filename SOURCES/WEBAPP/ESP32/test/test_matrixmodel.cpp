@@ -102,12 +102,27 @@ static void assertBaseline(const MatrixModel& m)
   }
   for (int o = 0; o < 8; o++)
   {
-    assert(st["outs"][o]["route"] == 0);  // Bus 1
+    assert(st["outs"][o]["route"] == 0);  // Input 1
     assert(st["outs"][o]["mute"] == true);
     assert(st["outs"][o]["gain"] == 0);
     assert(st["outs"][o]["slots"].size() == 0);
   }
   assert(std::string(st["outs"][3]["name"].as<const char*>()) == "Output 4");
+}
+
+// GLOSSARY: Buses are Input channels; default names and route labels say so.
+static void channelsAreNamedInputAndOutputChannels()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8);
+  DynamicJsonDocument st = stateOf(m);
+  assert(std::string(st["buses"][0]["name"].as<const char*>()) == "Input 1");
+  assert(std::string(st["buses"][1]["name"].as<const char*>()) == "Input 2");
+  assert(std::string(st["outs"][0]["name"].as<const char*>()) == "Output 1");
+  assert(st["routes"].size() == 3);
+  assert(std::string(st["routes"][0].as<const char*>()) == "Input 1");
+  assert(std::string(st["routes"][1].as<const char*>()) == "Input 2");
+  assert(std::string(st["routes"][2].as<const char*>()) == "Input 1+2");
 }
 
 static void freshModelIsTheBaseline()
@@ -1741,7 +1756,7 @@ static void linkGroupEditsAreAddressedAsLinkGroups()
   assert(patch(m, "{\"linkGroup\":\"A\",\"ch\":\"out\",\"mute\":true}") == "unknown field ch");
   assert(patch(m, "{\"linkGroup\":\"A\"}") == "missing linked aspect");
   assert(patch(m, "{\"linkGroup\":\"A\",\"mute\":1}") == "mute must be true or false");
-  assert(patch(m, "{\"linkGroup\":\"bus\",\"delay\":true}") == "Buses have no delay link");
+  assert(patch(m, "{\"linkGroup\":\"bus\",\"delay\":true}") == "Input channels have no delay link");
   assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"link\":\"bus\"}") == "Link group outside the Channel's scope");
   assert(m.savePreset() == before && port.w.empty());
 
@@ -2377,6 +2392,7 @@ static void channelKindNamesOnlyBusAndOut()
 int main()
 {
   channelKindNamesOnlyBusAndOut();
+  channelsAreNamedInputAndOutputChannels();
   editResultsDistinguishSuccessBadRequestAndConflict();
   editStatusesMapToDistinctHttpReplies();
   stateCarriesTheActivePreset();

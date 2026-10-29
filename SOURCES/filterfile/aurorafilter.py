@@ -228,7 +228,7 @@ class FilterFileError(Exception):
 def parse(text, bus=False, biquads=None, max_delay_samples=MAX_DELAY_SAMPLES, fs=FS):
     """Parses and verifies a Filter file.
 
-    bus: the target is a Bus (no delay, no polarity). biquads: the Channel's Biquad budget (None = unchecked).
+    bus: the target is an Input channel (no delay, no polarity). biquads: the Channel's Biquad budget (None = unchecked).
     Returns {'name', 'gain', 'delay', 'polarity', 'blocks'} (name None if absent; delay in samples;
     each block {'line', 'type', 'design', 'params', 'bypass', 'sections'}), or raises FilterFileError
     with up to MAX_ERRORS messages "line N: ...".
@@ -332,7 +332,7 @@ def parse(text, bus=False, biquads=None, max_delay_samples=MAX_DELAY_SAMPLES, fs
             elif key == 'delay':
                 v = _num(toks[1]) if len(toks) == 3 and toks[2].lower() == 'ms' else None
                 if bus:
-                    err(n, 'a Bus has no delay')
+                    err(n, 'an Input channel has no delay')
                 elif v is None:
                     err(n, 'delay is written "delay <number> ms"')
                 else:
@@ -344,7 +344,7 @@ def parse(text, bus=False, biquads=None, max_delay_samples=MAX_DELAY_SAMPLES, fs
             else:
                 v = rest.lower()
                 if bus:
-                    err(n, 'a Bus has no polarity')
+                    err(n, 'an Input channel has no polarity')
                 elif v not in ('normal', 'inverted'):
                     err(n, 'polarity is "normal" or "inverted"')
                 else:
