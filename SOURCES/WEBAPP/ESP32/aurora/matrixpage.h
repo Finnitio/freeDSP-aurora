@@ -345,7 +345,8 @@ var UNIT={freq:"Hz",q:"",gain:"dB",slope:""};
 // the parameters each Slot type has
 var KEYS={peq:["freq","q","gain"],hp:["freq"],lp:["freq"],lshelf:["freq","gain","slope"],hshelf:["freq","gain","slope"],phase:["freq","q"]};
 var TNAME={peq:"PEQ",hp:"HP",lp:"LP",lshelf:"Low shelf",hshelf:"High shelf",phase:"Phase"};
-function cname(o){return o.d?o.d.toUpperCase()+" "+o.o:TNAME[o.t];}
+// HP/LP orders are named by slope: 6 dB/oct per order (BW24, LR48)
+function cname(o){return o.d?o.d.toUpperCase()+6*o.o:TNAME[o.t];}
 function addSlot(){send(view.ch,view.idx,{slot:{op:"add"}});}
 function delSlot(i){send(view.ch,view.idx,{slot:{op:"del",i:i}});}
 function bypass(i,b){send(view.ch,view.idx,{slot:{op:"set",i:i,bypass:b}});}
@@ -361,7 +362,7 @@ function orderSel(i,s){
   if(s.type!="hp"&&s.type!="lp")return "";
   return "<select onchange=\"setOrder("+i+",this.value)\">"+st.choices.map(function(o,j){
     if(o.t!=s.type)return "";
-    return "<option value='"+j+"'"+(o.d==s.design&&o.o==s.order?" selected":"")+(o.c<=s.avail?"":" disabled")+">"+cname(o)+" ("+o.c+")</option>";}).join("")+"</select>";
+    return "<option value='"+j+"'"+(o.d==s.design&&o.o==s.order?" selected":"")+(o.c<=s.avail?"":" disabled")+">"+cname(o)+"</option>";}).join("")+"</select>";
 }
 function sendTop(f){send(view.ch,view.idx,f);}
 // gain block (all Channels), polarity and delay (Outputs only)
