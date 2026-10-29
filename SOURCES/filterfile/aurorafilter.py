@@ -5,8 +5,8 @@ design software that writes Filter files must produce the same filters, which
 vectors.json pins down.
 
 Usage:
-  python aurorafilter.py check FILE [--bus] [--biquads N]   parse and verify a Filter file
-  python aurorafilter.py vectors                            print the test vectors as JSON
+  python aurorafilter.py check FILE [--bus] [--no-gain] [--biquads N]   parse and verify a Filter file
+  python aurorafilter.py vectors                                        print the test vectors as JSON
 """
 import cmath
 import json
@@ -225,10 +225,11 @@ class FilterFileError(Exception):
         self.errors = errors
 
 
-def parse(text, bus=False, biquads=None, max_delay_samples=MAX_DELAY_SAMPLES, fs=FS):
+def parse(text, bus=False, biquads=None, max_delay_samples=MAX_DELAY_SAMPLES, fs=FS, no_gain=False):
     """Parses and verifies a Filter file.
 
-    bus: the target is an Input channel (no delay, no polarity). biquads: the Channel's Biquad budget (None = unchecked).
+    bus: the target is an Input channel (no delay, no polarity). no_gain: an Input channel without a gain
+    block (Input 3/4), gain 0 dB only. biquads: the Channel's Biquad budget (None = unchecked).
     Returns {'name', 'gain', 'delay', 'polarity', 'blocks'} (name None if absent; delay in samples;
     each block {'line', 'type', 'design', 'params', 'bypass', 'sections'}), or raises FilterFileError
     with up to MAX_ERRORS messages "line N: ...".
@@ -325,6 +326,8 @@ def parse(text, bus=False, biquads=None, max_delay_samples=MAX_DELAY_SAMPLES, fs
                 v = _num(toks[1]) if len(toks) == 3 and toks[2].lower() == 'db' else None
                 if v is None:
                     err(n, 'gain is written "gain <number> dB"')
+                elif no_gain and v != 0:
+                    err(n, 'this Input channel has no gain (only 0 dB)')
                 elif not CHANNEL_GAIN[0] <= v <= CHANNEL_GAIN[1]:
                     err(n, 'gain %s dB outside %g to %g dB' % (_fmt(v), CHANNEL_GAIN[0], CHANNEL_GAIN[1]))
                 else:
@@ -498,13 +501,14 @@ def main(argv):
         return 0
     if len(argv) >= 2 and argv[0] == 'check':
         bus = '--bus' in argv
+        no_gain = '--no-gain' in argv
         biquads = None
         if '--biquads' in argv:
             biquads = int(argv[argv.index('--biquads') + 1])
         with open(argv[1], 'rb') as fh:
             data = fh.read()
         try:
-            r = parse(data, bus=bus, biquads=biquads)
+            r = parse(data, bus=bus or no_gain, biquads=biquads, no_gain=no_gain)
         except FilterFileError as e:
             print('\n'.join(e.errors))
             return 1

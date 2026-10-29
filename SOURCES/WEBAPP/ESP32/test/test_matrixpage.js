@@ -128,6 +128,7 @@ async function main() {
   evaluationTests();
   namingTests();
   filterOnlyInputTests();
+  routeTests();
   await linksPageTests();
   console.log("matrix page tests passed");
 }
@@ -148,6 +149,26 @@ function namingTests() {
   for (const id of ["buses", "outs"])
     assert(!/\bBus/.test(visibleText(element(id).innerHTML)), id + " shows no Bus: " + element(id).innerHTML);
   assert(!/\bBus/.test(visibleText(main[1])), "the matrix page markup shows no Bus");
+}
+
+// ---- Routes: an Output row offers the firmware's five routes in mux order.
+function routeTests() {
+  context.document.getElementById = element;
+  context.document.activeElement = null;
+  context.draw = realDraw;
+  context.view = null;
+  context.st = sample();
+  context.st.routes = ["Input 1", "Input 2", "Input 1+2", "Input 3", "Input 4"];
+  context.st.outs[0].route = 3;
+  context.draw();
+  const out = element("outs").innerHTML;
+  const route = out.match(/<select onchange="send\('out',0,\{route:[^"]*\)">([\s\S]*?)<\/select>/);
+  assert(route, "Output 1 has a route select: " + out);
+  const options = [...route[1].matchAll(/<option value='(\d+)'( selected)?>([^<]*)<\/option>/g)];
+  assert.deepStrictEqual(options.map((m) => [m[1], m[3]]),
+    [["0", "Input 1"], ["1", "Input 2"], ["2", "Input 1+2"], ["3", "Input 3"], ["4", "Input 4"]]);
+  assert.deepStrictEqual(options.filter((m) => m[2]).map((m) => m[3]), ["Input 3"]);
+  context.view = null;
 }
 
 // ---- Input 3/4 (ADR 0007): filter-only rows show their name, the Input they follow and the

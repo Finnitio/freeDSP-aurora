@@ -97,6 +97,7 @@ static void everySharedCaseHasTheReferencesOutcome()
     lim.bus = c["bus"] | false;
     lim.biquads = c["biquads"] | -1;
     lim.maxDelaySamples = c["max_delay_samples"] | 1920;
+    lim.noGain = c["no_gain"] | false;
     FilterFileRow row;
     const std::vector<std::string> errors = parseFilterFile(text.data(), text.size(), lim, row);
 

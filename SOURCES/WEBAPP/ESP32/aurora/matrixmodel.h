@@ -9,7 +9,7 @@
 
 /*! State and rules of the matrix plugin: up to four Input channels (Input 1/2 each with a
  *  Source, gain and mute; Input 3/4 filter-only, after the Filter row of Input 1/2, ADR 0007),
- *  eight Outputs (each routed to Input 1, Input 2 or Input 1+2), per Channel name, mute and
+ *  eight Outputs (each routed to Input 1, Input 2, Input 1+2, Input 3 or Input 4), per Channel name, mute and
  *  gain. No Arduino or I2C dependencies: every change to the DSP goes through the
  *  injected MatrixPort, so the model is tested on the host with a fake port.
  */
@@ -40,7 +40,7 @@ struct MatrixPort
 {
   /*! Gain block of a Channel; linear 0.0 = mute. */
   virtual void writeGain( MatrixChannelKind kind, int idx, double linear ) = 0;
-  /*! Route selector of an Output: 0 = Bus 1, 1 = Bus 2, 2 = Bus 1+2. */
+  /*! Route selector of an Output: 0 = Input 1, 1 = Input 2, 2 = Input 1+2, 3 = Input 3, 4 = Input 4. */
   virtual void writeRoute( int out, int route ) = 0;
   /*! Source mux of a Bus; sel = (port << 16) | channel as in the input select. */
   virtual void writeSource( int bus, uint32_t sel ) = 0;
@@ -162,6 +162,9 @@ public:
    *  change that would exceed the budget is rejected.
    *  A filter-only Input channel (index >= nbusGain) takes name, slot and slots only; source,
    *  mute, gain and gainBypass are rejected. Its only Links cell is Filters (the others are "n/a").
+   *  Having no gain block, a biquad rewrite on it ramps the audible Outputs routed from it.
+   *  route: 0 = Input 1, 1 = Input 2, 2 = Input 1+2, then 3 = Input 3, 4 = Input 4 (as many as
+   *  there are Input channels).
    *  An optional "preset" field names the Preset the patch was made against; if it is not
    *  the active one, or a Preset switch is in progress, the patch is a conflict.
    *  A rejected patch changes nothing. */
@@ -184,6 +187,8 @@ public:
   /*! A Channel's Biquad budget and the Output delay limit in samples; fixed at construction. */
   int biquads( void ) const { return nbiquad_; }
   int maxDelay( void ) const { return maxDelay_; }
+  /*! True for a filter-only Input channel (no Source, mute or gain, ADR 0007); fixed at construction. */
+  bool filterOnly( int bus ) const { return bus >= nbusGain_ && bus < nbus_; }
 
   /*! Reverts the last accepted apply() (model only, not the DSP writes), e.g. when
    *  the writes could not be queued. A second call does nothing. */
@@ -212,7 +217,8 @@ public:
    *  writes. ramp (optional) receives the ramp set: every Channel with a filter,
    *  Source or route difference. On failure nothing is written and the model and
    *  ramp are untouched. A filter-only Input channel holds only name and Slots: it
-   *  writes no gain or Source and is never in the ramp set (it has no gain block to ramp).
+   *  writes no gain or Source and is never in the ramp set (it has no gain block to ramp);
+   *  a filter difference on it puts the Outputs routed from it in the ramp set instead.
    *  Only the current version loads; an older one is rejected (the caller falls back to
    *  the Baseline). */
   std::string savePreset( void ) const;
@@ -349,6 +355,7 @@ private:
   ChannelDiff diffAt( const Snapshot& before, int n ) const;
   void writeBlocks( const ChannelDiff& d );
   void snapshot( Snapshot& s ) const;
+  void rampChannels( const Snapshot& before, bool marked[] ) const;
   void writeChanges( const Snapshot& before );
   void writeDiff( const Snapshot& before, uint32_t spdifBefore, MatrixRampSet* ramp, bool shared,
                   const MatrixAddOn* addOn = NULL );
@@ -367,6 +374,11 @@ private:
   bool hasGain( MatrixChannelKind kind, int idx ) const { return kind == MATRIX_OUT || idx < nbusGain_; }
   /*! The Input channel a filter-only Input channel follows (ADR 0007), -1 for one with a gain block. */
   int followed( int bus ) const { return bus < nbusGain_ || nbusGain_ == 0 ? -1 : ( bus - nbusGain_ ) % nbusGain_; }
+  /*! Inputs of the Outputs' route mux, in mux order: Input 1, Input 2, Input 1+2, then the
+   *  Input channels after Input 2 (Input 3, Input 4). */
+  int numRoutes( void ) const { return nbus_ >= 2 ? nbus_ + 1 : nbus_; }
+  /*! The Input channel a route takes, -1 for the Input 1+2 sum. */
+  int routeBus( int route ) const { return route < 2 ? route : route == 2 ? -1 : route - 1; }
   int maxDelay_;  // samples: the plugin's maxdly, at most MATRIX_MAX_DELAY_SAMPLES
   Channel bus_[MATRIX_MAX_BUS];
   Channel out_[MATRIX_MAX_OUT];

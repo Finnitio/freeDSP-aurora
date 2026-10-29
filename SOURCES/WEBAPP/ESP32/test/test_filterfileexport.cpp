@@ -55,7 +55,7 @@ static void importInto(MatrixModel& m, const char* ch, int idx, const std::strin
 {
   FilterFileRow row;
   std::vector<std::string> errors;
-  const MatrixEditStatus s = parseFilterFileFor(m, ch, text.data(), text.size(), row, errors);
+  const MatrixEditStatus s = parseFilterFileFor(m, ch, idx, text.data(), text.size(), row, errors);
   for (size_t i = 0; i < errors.size(); i++) fprintf(stderr, "import: %s\n", errors[i].c_str());
   assert(s == MATRIX_EDIT_OK);
   assert(applyFilterFile(m, ch, idx, m.preset(), row, 0).ok());

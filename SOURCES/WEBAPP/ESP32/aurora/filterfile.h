@@ -43,6 +43,7 @@ struct FilterFileLimits
   bool bus;             // a Bus: no delay, no polarity
   int biquads;          // the Channel's Biquad budget; < 0: unchecked
   int maxDelaySamples;  // the Plugin's Output delay limit
+  bool noGain;          // an Input channel without a gain block (Input 3/4): gain 0 dB only
 };
 
 /*! An accepted file: the Channel's whole Filter row. */
@@ -79,10 +80,10 @@ std::string filterFileErrorsJson( const std::vector<std::string>& errors );
 size_t filterFilePatchCapacity( const FilterFileRow& row );
 
 /*! The matrix patch fields (MatrixModel::apply) that replace a Channel's Filter row: name (if the
- *  file has one), gain, gainBypass off, on an Output polarity, delayUs and delayBypass off, and
- *  "slots", the whole list of Slots. The caller adds "ch", "idx" and "preset". The patch refers
+ *  file has one), unless noGain gain and gainBypass off, on an Output polarity, delayUs and
+ *  delayBypass off, and "slots", the whole list of Slots. The caller adds "ch", "idx" and "preset". The patch refers
  *  to row's name, so row must outlive it. False if the document was too small (see
  *  filterFilePatchCapacity()). */
-bool filterFilePatch( const FilterFileRow& row, bool bus, JsonObject patch );
+bool filterFilePatch( const FilterFileRow& row, bool bus, bool noGain, JsonObject patch );
 
 #endif

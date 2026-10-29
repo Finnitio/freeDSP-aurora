@@ -77,7 +77,7 @@ INVALID_LINES = [
 
 
 def cases():
-    """name -> {'text': str or bytes, and the parse() options 'bus', 'biquads', 'max_delay_samples'}."""
+    """name -> {'text': str or bytes, and the parse() options 'bus', 'no_gain', 'biquads', 'max_delay_samples'}."""
     lr48 = example(('LP', 'LR48', {'f': 2500}))
     lr24 = example(('LP', 'LR24', {'f': 2500}))
     budget = example(('LP', 'LR48', {'f': 2500}), ('HP', 'BW18', {'f': 30}))
@@ -98,6 +98,8 @@ def cases():
         'tiny_frequency_change': {'text': lr24.replace('f=2500', 'f=2500.0001')},
         'small_frequency_change': {'text': lr24.replace('f=2500', 'f=2510')},
         'bus_delay_polarity': {'text': HEAD + 'delay 1 ms\npolarity inverted\n', 'bus': True},
+        'no_gain_block': {'text': HEAD + 'gain -3 dB\n', 'bus': True, 'no_gain': True},
+        'no_gain_block_0_db': {'text': HEAD + 'gain -0 dB\n', 'bus': True, 'no_gain': True},
         'plugin_delay_limit_exceeded': {'text': HEAD + 'delay 10 ms\n', 'max_delay_samples': 240},
         'plugin_delay_limit_reached': {'text': HEAD + 'delay 5 ms\n', 'max_delay_samples': 240},
         'budget_fits': {'text': budget, 'biquads': 6},
@@ -147,7 +149,7 @@ def cases():
 
 def outcome(case):
     """The reference's result: {'errors': [...]} or {'result': {...}} without the sections."""
-    kw = {k: case[k] for k in ('bus', 'biquads', 'max_delay_samples') if k in case}
+    kw = {k: case[k] for k in ('bus', 'no_gain', 'biquads', 'max_delay_samples') if k in case}
     try:
         r = af.parse(case['text'], **kw)
     except af.FilterFileError as e:

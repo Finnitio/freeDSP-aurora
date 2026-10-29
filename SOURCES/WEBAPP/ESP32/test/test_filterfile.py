@@ -31,7 +31,7 @@ CASES = filecases.cases()
 def case(name):
     """parse() of a shared case (filecases.py), which the firmware's parser runs too."""
     c = CASES[name]
-    return af.parse(c['text'], **{k: c[k] for k in ('bus', 'biquads', 'max_delay_samples') if k in c})
+    return af.parse(c['text'], **{k: c[k] for k in ('bus', 'no_gain', 'biquads', 'max_delay_samples') if k in c})
 
 
 def errors(name):
@@ -168,6 +168,11 @@ def test_invalid_lines_are_rejected_with_their_line_number(n):
 
 def test_a_bus_has_no_delay_and_no_polarity():
     assert errors('bus_delay_polarity') == ['line 3: an Input channel has no delay', 'line 4: an Input channel has no polarity']
+
+
+def test_a_filter_only_input_channel_takes_gain_0_db_only():
+    assert errors('no_gain_block') == ['line 3: this Input channel has no gain (only 0 dB)']
+    assert case('no_gain_block_0_db')['gain'] == 0
 
 
 def test_the_plugin_delay_limit_applies():
