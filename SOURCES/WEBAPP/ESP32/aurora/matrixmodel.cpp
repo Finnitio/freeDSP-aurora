@@ -50,7 +50,6 @@ static const float kPeqGainMin = -24.0f, kPeqGainMax = 24.0f;
 static const float kSlopeMin = 0.1f, kSlopeMax = 1.0f;
 static const float kGainMin = MATRIX_GAIN_MIN_DB;
 static const float kGainMax = MATRIX_GAIN_MAX_DB;
-static const int kNumRoutes = 3;  // Bus 1, Bus 2, Bus 1+2
 static const uint32_t kPortAnalog = 0, kPortUsb = 1, kPortExp = 2, kPortSpdif = 4, kPortOut = 5;
 
 //==============================================================================
@@ -553,17 +552,41 @@ void MatrixModel::writeBlocks( const ChannelDiff& d )
   }
 }
 
-/*! Writes what differs from the snapshot. Channels that switch their route or Source, or rewrite
- *  any biquad, ramp together: all down, one wait, every write, all up. */
+/*! The Channels (Buses first, then Outputs) whose gain ramps around the difference to the
+ *  snapshot: a Channel with a gain block that switches its route or Source or rewrites any
+ *  biquad, and an Output routed (before or now) from a filter-only Input channel that rewrites
+ *  any biquad. That Input channel has no gain block to ramp (ADR 0007); ramping the Input it
+ *  follows would also silence the Outputs routed from that one, which don't get its filters. */
+void MatrixModel::rampChannels( const Snapshot& before, bool marked[] ) const
+{
+  bool rewrites[MATRIX_MAX_BUS];
+  for( int b = 0; b < nbus_; b++ )
+    rewrites[b] = !hasGain( MATRIX_BUS, b ) && needsRamp( before.bus[b], bus_[b] );
+  for( int n = 0; n < nbus_ + nout_; n++ )
+  {
+    const ChannelDiff d = diffAt( before, n );
+    marked[n] = hasGain( d.kind, d.idx ) && ( d.now.sel != d.was.sel || needsRamp( d.was, d.now ) );
+    if( d.kind == MATRIX_OUT )
+    {
+      const int from[2] = { routeBus( d.was.sel ), routeBus( d.now.sel ) };
+      for( int k = 0; k < 2; k++ )
+        if( from[k] >= 0 && from[k] < nbus_ && rewrites[from[k]] )
+          marked[n] = true;
+    }
+  }
+}
+
+/*! Writes what differs from the snapshot. The audible Channels of rampChannels() ramp
+ *  together: all down, one wait, every write, all up. */
 void MatrixModel::writeChanges( const Snapshot& before )
 {
   bool ramp[MATRIX_MAX_BUS + MATRIX_MAX_OUT];
   bool anyRamp = false;
+  rampChannels( before, ramp );
   for( int n = 0; n < nbus_ + nout_; n++ )
   {
     const ChannelDiff d = diffAt( before, n );
-    // a filter-only Input channel has no gain block to ramp (ADR 0007)
-    ramp[n] = hasGain( d.kind, d.idx ) && linear( d.now ) != 0.0 && ( d.now.sel != d.was.sel || needsRamp( d.was, d.now ) );
+    ramp[n] = ramp[n] && linear( d.now ) != 0.0;
     if( ramp[n] )
     {
       port_.writeGain( d.kind, d.idx, 0.0 );
@@ -594,9 +617,9 @@ void MatrixModel::writeChanges( const Snapshot& before )
   }
 }
 
-/*! Preset load: writes every block that differs from the snapshot. Channels with a
- *  filter, Source or route difference form the ramp set; their gain write (if it
- *  differs) comes last, so a ramp around these writes ends with it. shared: the
+/*! Preset load: writes every block that differs from the snapshot. The Channels of
+ *  rampChannels() form the ramp set; their gain write (if it differs) comes last, so a
+ *  ramp around these writes ends with it. shared: the
  *  Preset switch's shared ramp around the difference: every marked Channel that was
  *  audible goes down to 0 first, one wait, the difference, then every marked Channel
  *  that is audible after the load goes up to its gain. */
@@ -605,10 +628,10 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
 {
   bool marked[MATRIX_MAX_BUS + MATRIX_MAX_OUT];
   bool anyDown = false;
+  rampChannels( before, marked );
   for( int n = 0; n < nbus_ + nout_; n++ )
   {
     const ChannelDiff d = diffAt( before, n );
-    marked[n] = hasGain( d.kind, d.idx ) && ( d.now.sel != d.was.sel || needsRamp( d.was, d.now ) );
     if( shared && marked[n] && linear( d.was ) != 0.0 )
     {
       port_.writeGain( d.kind, d.idx, 0.0 );
@@ -957,7 +980,7 @@ std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
     }
     else if( strcmp( key, "route" ) == 0 && !isBus )
     {
-      if( !v.is<int>() || v.as<int>() < 0 || v.as<int>() >= kNumRoutes )
+      if( !v.is<int>() || v.as<int>() < 0 || v.as<int>() >= numRoutes() )
         return "no such route";
       next.sel = v.as<int>();
     }
@@ -1245,9 +1268,14 @@ std::string MatrixModel::stateJson( void ) const
     s["v"] = (long)sourceCode( n );
   }
   JsonArray routes = doc.createNestedArray( "routes" );
-  routes.add( "Input 1" );
-  routes.add( "Input 2" );
-  routes.add( "Input 1+2" );
+  std::vector<std::string> routeNames( numRoutes() );
+  for( int r = 0; r < numRoutes(); r++ )
+  {
+    char label[12] = "Input 1+2";
+    if( routeBus( r ) >= 0 ) snprintf( label, sizeof( label ), "Input %d", routeBus( r ) + 1 );
+    routeNames[r] = label;
+    routes.add( routeNames[r].c_str() );
+  }
   JsonObject links = doc.createNestedObject( "links" );
   JsonObject busLink = links.createNestedObject( "bus" );
   busLink["id"] = "bus"; busLink["mute"] = busLink_.mute; busLink["filters"] = busLink_.filters;
@@ -1341,7 +1369,7 @@ std::string MatrixModel::readChannel( JsonObject o, MatrixChannelKind kind, int 
   }
   else
   {
-    if( !o["route"].is<int>() || o["route"].as<int>() < 0 || o["route"].as<int>() >= kNumRoutes )
+    if( !o["route"].is<int>() || o["route"].as<int>() < 0 || o["route"].as<int>() >= numRoutes() )
       return "bad route";
     c.sel = o["route"].as<int>();
   }
