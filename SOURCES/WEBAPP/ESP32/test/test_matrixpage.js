@@ -187,11 +187,12 @@ function linksState() {
   s.outs = [0, 1, 2].map((i) => Object.assign({}, s.outs[0], { name: "Out " + (i + 1) }));
   s.links = {
     bus: { max: 4, aspects: ["mute", "filters", "gain"], links: [] },
-    out: { max: 4, aspects: ["mute", "filters", "gain", "delay"], links: [
+    out: { max: 4, aspects: ["mute", "filters", "gain", "delay", "polarity"], links: [
       { name: "Mains", cells: { mute: [true, true, false], filters: [true, false, false],
-        gain: [false, false, false], delay: ["n/a", false, false] } },
+        gain: [false, false, false], delay: ["n/a", false, false], polarity: [true, false, true] } },
       { name: "Output B", cells: { mute: ["held by Mains", "held by Mains", true],
-        filters: ["held by Mains", true, true], gain: [false, false, false], delay: [false, false, false] } },
+        filters: ["held by Mains", true, true], gain: [false, false, false], delay: [false, false, false],
+        polarity: ["held by Mains", false, "held by Mains"] } },
     ] },
   };
   return s;
@@ -231,21 +232,23 @@ async function linksPageTests() {
   assert.strictEqual(element("lnk").style.display, "");
   const html = element("lcards").innerHTML;
   assert(/value="Mains"/.test(html) && /value="Output B"/.test(html), "one card per Link with its name");
-  assert(/<th[^>]*>Mute<\/th>[^]*<th[^>]*>Filters<\/th>[^]*<th[^>]*>Gain<\/th>[^]*<th[^>]*>Delay<\/th>/.test(html),
-    "the Outputs side has the columns Mute, Filters, Gain, Delay");
+  assert(/<th[^>]*>Mute<\/th>[^]*<th[^>]*>Filters<\/th>[^]*<th[^>]*>Gain<\/th>[^]*<th[^>]*>Delay<\/th>[^]*<th[^>]*>Polarity<\/th>/.test(html),
+    "the Outputs side has the columns Mute, Filters, Gain, Delay, Polarity");
   assert(/1 Out 1/.test(visibleText(html)), "a row names the Channel number and name");
   const c = cells(html);
-  assert.strictEqual(c.length, 2 * 3 * 4);
-  const at = (card, aspect, ch) => c[card * 12 + ch * 4 + ["mute", "filters", "gain", "delay"].indexOf(aspect)];
+  assert.strictEqual(c.length, 2 * 3 * 5);
+  const at = (card, aspect, ch) => c[card * 15 + ch * 5 + ["mute", "filters", "gain", "delay", "polarity"].indexOf(aspect)];
   assert(at(0, "mute", 0).checked && !at(0, "mute", 2).checked && !at(0, "mute", 2).disabled);
   assert(at(0, "delay", 0).disabled && at(0, "delay", 0).title == "n/a", "a cell that does not exist is greyed out");
   const held = at(1, "filters", 0);
   assert(held.disabled && !held.checked && held.title == "held by Mains", "a held cell names its Link");
+  assert(at(0, "polarity", 0).checked && at(0, "polarity", 2).checked && !at(0, "polarity", 1).checked);
+  assert(at(1, "polarity", 2).disabled && at(1, "polarity", 2).title == "held by Mains");
   // a column with a single tick has no effect: marked incomplete
   const heads = (card) => [...html.split("<table")[card + 1].matchAll(/<th\b([^>]*)>(\w+)<\/th>/g)]
     .map((m) => [m[2], /\binc\b/.test(m[1])]);
-  assert.deepStrictEqual(heads(0), [["Mute", false], ["Filters", true], ["Gain", false], ["Delay", false]]);
-  assert.deepStrictEqual(heads(1), [["Mute", true], ["Filters", false], ["Gain", false], ["Delay", false]]);
+  assert.deepStrictEqual(heads(0), [["Mute", false], ["Filters", true], ["Gain", false], ["Delay", false], ["Polarity", false]]);
+  assert.deepStrictEqual(heads(1), [["Mute", true], ["Filters", false], ["Gain", false], ["Delay", false], ["Polarity", false]]);
 
   // ticks, rename and delete act at once
   const tickEl = { checked: true };
@@ -256,6 +259,9 @@ async function linksPageTests() {
   at(0, "mute", 1).change.call({ checked: false }, {});
   await flush();
   assert.deepStrictEqual(posts.pop().body.link, { side: "out", i: 0, aspect: "mute", ch: 1, on: false });
+  at(0, "polarity", 1).change.call({ checked: true }, {});
+  await flush();
+  assert.deepStrictEqual(posts.pop().body.link, { side: "out", i: 0, aspect: "polarity", ch: 1, on: true });
   const rename = [...html.matchAll(/<input\b([^>]*class='name'[^>]*)>/g)].map((m) => attrs(m[1]));
   handler(rename[1].onchange).call({ value: "Subs" }, {});
   await flush();
@@ -280,7 +286,7 @@ async function linksPageTests() {
   context.st.links.bus.links = [{ name: "Input A", cells: { mute: [false], filters: [true], gain: [false] } }];
   context.draw();
   const bus = element("lcards").innerHTML;
-  assert(/value="Input A"/.test(bus) && !/Delay/.test(bus) && /1 Input 1/.test(visibleText(bus)));
+  assert(/value="Input A"/.test(bus) && !/Delay|Polarity/.test(bus) && /1 Input 1/.test(visibleText(bus)));
   assert(/class='on'[^>]*>Inputs</.test(element("lsel").innerHTML));
   context.addLink();
   await flush();
@@ -359,7 +365,7 @@ function sample() {
     peq: { fmin: 20, fmax: 20000, qmin: 0.1, qmax: 20, gmin: -24, gmax: 12 },
     sources: [{ v: 0, n: "In 1" }], routes: ["Input 1"], spdifopts: [], spdifout: 0,
     links: { bus: { max: 4, aspects: ["mute", "filters", "gain"], links: [] },
-      out: { max: 4, aspects: ["mute", "filters", "gain", "delay"], links: [] } },
+      out: { max: 4, aspects: ["mute", "filters", "gain", "delay", "polarity"], links: [] } },
     buses: [{ name: "Input 1", source: 0, mute: false, gain: 0, gainBypass: false,
       used: 0, budget: 10, free: 10, slots: [] }],
     outs: [{ name: "Out 1", route: 0, mute: false, gain: -6, gainBypass: false,
