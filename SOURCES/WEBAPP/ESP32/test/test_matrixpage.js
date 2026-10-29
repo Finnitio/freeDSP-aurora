@@ -294,14 +294,14 @@ async function linksPageTests() {
   await flush();
   assert.deepStrictEqual(posts.pop().body.link, { side: "out", i: 0, op: "del" });
 
-  // + Add link creates the next one; disabled at 4 Links
+  // + Add Link creates the next one; disabled at 4 Links
   context.addLink();
   await flush();
   assert.deepStrictEqual(posts.pop().body, { link: { side: "out", op: "add" }, preset: 2 });
   assert.strictEqual(element("ladd").disabled, false);
   context.st.links.out.links = [0, 1, 2, 3].map((i) => ({ name: "Output " + "ABCD"[i], cells: context.st.links.out.links[0].cells }));
   context.draw();
-  assert.strictEqual(element("ladd").disabled, true, "+ Add link is disabled at 4 Links");
+  assert.strictEqual(element("ladd").disabled, true, "+ Add Link is disabled at 4 Links");
 
   // the side selector: Inputs shows the Input channels' Links with their own columns
   context.linkSide("bus");

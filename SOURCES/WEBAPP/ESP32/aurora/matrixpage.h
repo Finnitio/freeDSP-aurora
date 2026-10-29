@@ -88,7 +88,7 @@ button:disabled{opacity:.4}
 <div class="row"><button class="mute" onclick="closeL()">Back</button><h2 style="margin:0">Links</h2><div id="lsel" class="row" style="margin:0 0 0 auto"></div></div>
 <p>In each column the ticked Channels share that aspect. A Channel ticked later takes over the values of the one ticked first.</p>
 <div id="lcards"></div>
-<button id="ladd" class="wide" onclick="addLink()">+ Add link</button>
+<button id="ladd" class="wide" onclick="addLink()">+ Add Link</button>
 </div>
 <div id="wifi" style="display:none"><div class="box">
 <h2>WiFi network</h2>
