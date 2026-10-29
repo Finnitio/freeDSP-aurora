@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "../aurora/matrixmodel.h"
@@ -71,6 +72,11 @@ static DynamicJsonDocument stateOf(const MatrixModel& m)
   std::string s = m.stateJson();
   assert(!deserializeJson(doc, s));
   return doc;
+}
+
+static int stateOfLinks(const MatrixModel& m, const char* side = "out")
+{
+  return (int)stateOf(m)["links"][side]["links"].size();
 }
 
 static bool near(double a, double b) { return std::fabs(a - b) < 1e-6; }
@@ -951,14 +957,31 @@ static void mutedChannelFilterEditsSkipTheRamp()
   assert(port.events.size() == 1 && port.events[0].type == 'b');
 }
 
+// A Link on the Outputs side whose Filters column holds Output channels a and b (a ticked first).
+static void linkFilters(MatrixModel& m, int a, int b)
+{
+  DynamicJsonDocument doc(512);
+  doc["link"]["side"] = "out";
+  doc["link"]["op"] = "add";
+  assert(m.apply(doc.as<JsonObject>(), 0).ok());
+  const int i = stateOfLinks(m) - 1;
+  for (int ch : { a, b })
+  {
+    doc.clear();
+    JsonObject l = doc.createNestedObject("link");
+    l["side"] = "out"; l["i"] = i; l["aspect"] = "filters"; l["ch"] = ch; l["on"] = true;
+    assert(m.apply(doc.as<JsonObject>(), 0).ok());
+  }
+}
+
 // Linked members ramp together on a parameter edit: all down, one wait, all writes, all up.
 static void linkedParameterEditRampsMembersTogether()
 {
   FakePort port;
   MatrixModel m(port, 2, 8, 4);
   for (int o = 2; o < 4; o++)
-    assert(patch(m, ("{\"ch\":\"out\",\"idx\":" + std::to_string(o) + ",\"mute\":false,\"link\":\"B\"}").c_str()).empty());
-  assert(patch(m, "{\"linkGroup\":\"B\",\"filters\":true}").empty());
+    assert(patch(m, ("{\"ch\":\"out\",\"idx\":" + std::to_string(o) + ",\"mute\":false}").c_str()).empty());
+  linkFilters(m, 2, 3);
   assert(addSlot(m, "\"type\":\"peq\",\"freq\":200", "out", 2).empty());
   port.events.clear();
   assert(setSlot(m, 0, "\"gain\":-3", "out", 3).empty());
@@ -1005,8 +1028,8 @@ static void linkedLayoutChangeRampsMembersTogether()
   FakePort port;
   MatrixModel m(port, 2, 8, 4);
   for (int o = 2; o < 4; o++)
-    assert(patch(m, ("{\"ch\":\"out\",\"idx\":" + std::to_string(o) + ",\"mute\":false,\"link\":\"B\"}").c_str()).empty());
-  assert(patch(m, "{\"linkGroup\":\"B\",\"filters\":true}").empty());
+    assert(patch(m, ("{\"ch\":\"out\",\"idx\":" + std::to_string(o) + ",\"mute\":false}").c_str()).empty());
+  linkFilters(m, 2, 3);
   port.events.clear();
   assert(addSlot(m, "\"type\":\"hp\",\"design\":\"lr\",\"order\":4", "out", 2).empty());
   assert(port.events.size() == 2 + 1 + 4 + 2);
@@ -1373,22 +1396,28 @@ static void slotRulesAreTheSameForEditsAndPresets()
   assert(!st["outs"][1]["slots"][0].containsKey("order"));
 }
 
-static void presetVersionIsBumpedAndOldOnesStillLoad()
+// Version 4 brought Links. There is no migration: an older Preset is refused like an
+// unreadable one, so the firmware falls back to the Baseline.
+static void presetVersionIsBumpedAndOlderOnesAreRefused()
 {
   FakePort port;
   MatrixModel a(port, 2, 8, 4);
   addSlot(a, "\"type\":\"peq\"");
   std::string saved = a.savePreset();
-  assert(saved.find("\"v\":3") != std::string::npos);
-  std::string v1 = saved;
-  v1.replace(v1.find("\"v\":3"), 5, "\"v\":1");
+  assert(saved.find("\"v\":4") != std::string::npos);
   FakePort port2;
   MatrixModel b(port2, 2, 8, 4);
-  assert(b.loadPreset(v1).empty());
-  assert(b.savePreset() == saved);
-  std::string v4 = saved;
-  v4.replace(v4.find("\"v\":3"), 5, "\"v\":4");
-  assert(!b.loadPreset(v4).empty());
+  assert(b.loadPreset(saved).empty() && b.savePreset() == saved);
+  FakePort port3;
+  MatrixModel c(port3, 2, 8, 4);
+  for (const char* v : { "\"v\":3", "\"v\":1", "\"v\":5" })
+  {
+    std::string other = saved;
+    other.replace(other.find("\"v\":4"), 5, v);
+    assert(!c.loadPreset(other).empty());
+  }
+  assert(c.loadPreset(std::string(saved).replace(saved.find("\"v\":4"), 5, "\"v\":3")) == "preset version too old");
+  assert(port3.w.empty() && port3.bq.empty());
 }
 
 static std::vector<Write> only(const FakePort& port, char type)
@@ -1606,191 +1635,264 @@ static void spdifOutSurvivesPresetRoundTrip()
   assert(m2.loadPreset(old).empty() && stateOf(m2)["spdifout"] == 0);
 }
 
-static void linkMembershipHasSeparateBusAndOutputScopes()
+// ---- Links (GLOSSARY: Link). {"link":{"side":"bus"|"out", ...}} edits the Links of one side.
+static std::string link(MatrixModel& m, const char* body)
 {
-  FakePort port;
-  MatrixModel m(port, 2, 8);
-  DynamicJsonDocument st = stateOf(m);
-  assert(std::string(st["buses"][0]["link"].as<const char*>()) == "");
-  assert(st["links"]["bus"]["mute"] == false);
-  assert(st["links"]["outs"].size() == 4);
-  assert(std::string(st["links"]["outs"][0]["id"].as<const char*>()) == "A");
-
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"link\":\"A\"}").empty());
-  assert(std::string(stateOf(m)["outs"][0]["link"].as<const char*>()) == "A");
-  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"link\":\"bus\"}").empty());
-  assert(std::string(stateOf(m)["buses"][0]["link"].as<const char*>()) == "bus");
-  assert(!patch(m, "{\"ch\":\"bus\",\"idx\":1,\"link\":\"A\"}").empty());
-  assert(!patch(m, "{\"ch\":\"out\",\"idx\":1,\"link\":\"bus\"}").empty());
+  return patch(m, (std::string("{\"link\":") + body + "}").c_str());
 }
 
-static void linkedAspectsPropagateAndJoiningCopiesAbsoluteValues()
+// The state of one Link of a side: {"name", "cells":{aspect:[cell per Channel]}}.
+static JsonObject linkOf(DynamicJsonDocument& st, const char* side, int i)
+{
+  return st["links"][side]["links"][i].as<JsonObject>();
+}
+
+static void addingLinksGivesTheNextFreeDefaultNameUpToFour()
 {
   FakePort port;
   MatrixModel m(port, 2, 8, 4);
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"mute\":false,\"gain\":-3,\"delayUs\":1000,\"link\":\"A\"}").empty());
-  assert(addSlot(m, "\"type\":\"hp\",\"design\":\"lr\",\"order\":4,\"freq\":120", "out", 0).empty());
-  assert(patch(m, "{\"linkGroup\":\"A\",\"mute\":true,\"filters\":true,\"gain\":true,\"delay\":true}").empty());
-
-  port.w.clear(); port.bq.clear();
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"link\":\"A\"}").empty());
   DynamicJsonDocument st = stateOf(m);
-  assert(st["outs"][1]["mute"] == false && st["outs"][1]["gain"] == -3);
-  assert(st["outs"][1]["delaySamples"] == 48 && st["outs"][1]["slots"].size() == 1);
-  assert(only(port, 'g').size() == 2 && only(port, 'g')[0].val == 0.0 && only(port, 'd').size() == 1);
-  assert(port.bq.size() == 2 && port.bq[0].idx == 1);
+  assert(st["links"]["out"]["links"].size() == 0);
+  assert(st["links"]["out"]["max"] == 4);
+  for (int i = 0; i < 4; i++)
+    assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}") == "a side has at most 4 Links");
+  st = stateOf(m);
+  assert(st["links"]["out"]["links"].size() == 4);
+  assert(std::string(linkOf(st, "out", 0)["name"].as<const char*>()) == "Output A");
+  assert(std::string(linkOf(st, "out", 3)["name"].as<const char*>()) == "Output D");
+  assert(st["links"]["bus"]["links"].size() == 0);
 
+  // a deleted Link frees its name for the next add
+  assert(link(m, "{\"side\":\"out\",\"i\":1,\"op\":\"del\"}").empty());
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  st = stateOf(m);
+  assert(std::string(linkOf(st, "out", 3)["name"].as<const char*>()) == "Output B");
+  assert(link(m, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
+  st = stateOf(m);
+  assert(std::string(linkOf(st, "bus", 0)["name"].as<const char*>()) == "Input A");
+  assert(port.w.empty() && port.bq.empty());
+}
+
+static std::string tick(MatrixModel& m, int i, const char* aspect, int ch, bool on = true, const char* side = "out")
+{
+  char body[160];
+  snprintf(body, sizeof(body), "{\"side\":\"%s\",\"i\":%d,\"aspect\":\"%s\",\"ch\":%d,\"on\":%s}",
+           side, i, aspect, ch, on ? "true" : "false");
+  return link(m, body);
+}
+
+static std::string cell(DynamicJsonDocument& st, int i, const char* aspect, int ch, const char* side = "out")
+{
+  JsonVariant v = linkOf(st, side, i)["cells"][aspect][ch];
+  if (v.is<bool>()) return v.as<bool>() ? "on" : "off";
+  return v.as<const char*>();
+}
+
+static void ticksShareAnAspectAndATickCopiesFromTheFirstMember()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 4);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"mute\":false,\"gain\":-3,\"delayUs\":1000}").empty());
+  assert(addSlot(m, "\"type\":\"hp\",\"design\":\"lr\",\"order\":4,\"freq\":120", "out", 0).empty());
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"gain\":4}").empty());
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+
+  // the first tick of a column is the reference: it copies nothing
+  port.w.clear(); port.bq.clear();
+  for (const char* a : { "mute", "filters", "gain", "delay" })
+    assert(tick(m, 0, a, 0).empty());
+  assert(port.w.empty() && port.bq.empty());
+  DynamicJsonDocument st = stateOf(m);
+  assert(cell(st, 0, "gain", 0) == "on" && cell(st, 0, "gain", 1) == "off");
+
+  // a later tick takes over the reference's values of that aspect only
+  assert(tick(m, 0, "gain", 1).empty());
+  st = stateOf(m);
+  assert(st["outs"][1]["gain"] == -3 && st["outs"][1]["mute"] == true);
+  assert(st["outs"][1]["slots"].size() == 0 && st["outs"][1]["delaySamples"] == 0);
+  assert(only(port, 'g').size() == 0);  // Output 2 is muted: its gain block stays at 0
+  for (const char* a : { "mute", "filters", "delay" })
+    assert(tick(m, 0, a, 1).empty());
+  st = stateOf(m);
+  assert(st["outs"][1]["mute"] == false && st["outs"][1]["delaySamples"] == 48);
+  assert(st["outs"][1]["slots"].size() == 1 && st["outs"][1]["slots"][0]["freq"] == 120);
+  assert(port.bq.size() == 2 && port.bq[0].idx == 1);
+  assert(only(port, 'd').size() == 1 && only(port, 'd')[0].idx == 1);
+
+  // editing any member writes the same values to the column's other members
   port.w.clear(); port.bq.clear();
   assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"mute\":true,\"gain\":-6,\"delayUs\":2000,\"slot\":{\"op\":\"set\",\"i\":0,\"bypass\":true},\"polarity\":true}").empty());
   st = stateOf(m);
-  for( int i = 0; i < 2; i++ )
+  for (int i = 0; i < 2; i++)
   {
     assert(st["outs"][i]["mute"] == true && st["outs"][i]["gain"] == -6);
     assert(st["outs"][i]["delaySamples"] == 96 && st["outs"][i]["slots"][0]["bypass"] == true);
   }
-  assert(st["outs"][0]["polarity"] == false && st["outs"][1]["polarity"] == true);
+  assert(st["outs"][0]["polarity"] == false && st["outs"][1]["polarity"] == true);  // not linkable yet
   assert(only(port, 'g').size() == 2 && only(port, 'd').size() == 2);
-  assert(port.bq.size() == 4);  // two stages, for both Outputs
+  assert(port.bq.size() == 4);  // two stages, for both Output channels
 
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"link\":\"\"}").empty());
+  // unticking keeps the values, and the Channel no longer follows the column
+  assert(tick(m, 0, "gain", 1, false).empty());
+  st = stateOf(m);
+  assert(st["outs"][1]["gain"] == -6 && cell(st, 0, "gain", 1) == "off");
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"gain\":-1}").empty());
+  st = stateOf(m);
+  assert(st["outs"][0]["gain"] == -1 && st["outs"][1]["gain"] == -6);
+  assert(st["outs"][0]["mute"] == true);
+
+  // deleting keeps the values, and the aspects are independent again
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"op\":\"del\"}").empty());
   assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"mute\":false}").empty());
   st = stateOf(m);
-  assert(st["outs"][0]["mute"] == false && st["outs"][1]["mute"] == true); // leaving keeps its value
+  assert(st["outs"][0]["mute"] == false && st["outs"][1]["mute"] == true);
+  assert(st["outs"][1]["delaySamples"] == 96);
 }
 
-// Spec 45: a joiner takes over the group's linked settings, so a patch that joins and
-// also sets a linked aspect is ambiguous and rejected; unlinked aspects are fine.
-static void joiningRejectsLinkedSettingsInTheSamePatch()
+// A Channel is in at most one Link per aspect; the cell is greyed out with the holder's name.
+static void aChannelIsInAtMostOneLinkPerAspect()
 {
   FakePort port;
   MatrixModel m(port, 2, 8, 4);
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"mute\":false,\"gain\":-3,\"link\":\"A\"}").empty());
-  assert(patch(m, "{\"linkGroup\":\"A\",\"mute\":true,\"gain\":true}").empty());
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  assert(tick(m, 0, "filters", 2).empty());
+  assert(tick(m, 0, "filters", 3).empty());
+  const std::string before = m.savePreset();
+  assert(tick(m, 1, "filters", 3) == "Output 4 is in Output A for filters");
+  assert(m.savePreset() == before);
+  DynamicJsonDocument st = stateOf(m);
+  assert(cell(st, 1, "filters", 3) == "held by Output A");
+  assert(cell(st, 1, "filters", 4) == "off");
+  assert(cell(st, 0, "filters", 3) == "on");
+
+  // other aspects of the same Channel are free: mute across a larger group
+  for (int o = 2; o < 6; o++)
+    assert(tick(m, 1, "mute", o).empty());
+  st = stateOf(m);
+  assert(cell(st, 0, "mute", 4) == "held by Output B" && cell(st, 1, "mute", 4) == "on");
+
+  // the holder's name follows a rename
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"name\":\"Mains\"}").empty());
+  st = stateOf(m);
+  assert(std::string(linkOf(st, "out", 0)["name"].as<const char*>()) == "Mains");
+  assert(cell(st, 1, "filters", 2) == "held by Mains");
+  // ticking an already ticked cell again changes nothing
+  assert(tick(m, 0, "filters", 2).empty());
+  assert(stateOf(m)["links"]["out"]["links"][0]["cells"]["filters"][2] == true);
+}
+
+static void linkPatchesAreValidated()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 4);
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
   const std::string before = m.savePreset();
   port.w.clear();
-  std::string err = patch(m, "{\"ch\":\"out\",\"idx\":1,\"gain\":4,\"link\":\"A\"}");
-  assert(err == "a Channel joining a Link group takes over its linked gain");
-  err = patch(m, "{\"ch\":\"out\",\"idx\":1,\"link\":\"A\",\"mute\":true}");
-  assert(err == "a Channel joining a Link group takes over its linked mute");
-  assert(port.w.empty() && m.savePreset() == before);
+  assert(link(m, "{\"side\":\"mid\",\"op\":\"add\"}") == "side must be bus or out");
+  assert(link(m, "{\"op\":\"add\"}") == "side must be bus or out");
+  assert(link(m, "{\"side\":\"out\",\"op\":\"copy\"}") == "op must be add or del");
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\",\"name\":\"x\"}") == "add takes only side and op");
+  assert(link(m, "{\"side\":\"out\",\"i\":1,\"op\":\"del\"}") == "no such Link");
+  assert(link(m, "{\"side\":\"bus\",\"i\":0,\"op\":\"del\"}") == "no such Link");
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"name\":\"\"}") == "a Link needs a name");
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"name\":\"0123456789abcdefg\"}") == "name too long");
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"name\":3}") == "name must be a string");
+  assert(link(m, "{\"side\":\"out\",\"i\":0}") == "missing op, name or aspect");
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"color\":1}") == "unknown field color");
+  assert(tick(m, 0, "volume", 0) == "no such aspect");
+  assert(tick(m, 0, "polarity", 0) == "Output channels have no polarity link");
+  assert(tick(m, 0, "mute", 8) == "no such channel");
+  assert(tick(m, 0, "mute", -1) == "no such channel");
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"aspect\":\"mute\",\"ch\":0,\"on\":1}") == "on must be true or false");
+  assert(patch(m, "{\"link\":{\"side\":\"out\",\"op\":\"add\"},\"name\":\"x\"}") == "unknown field name");
+  assert(patch(m, "{\"link\":\"A\"}") == "link must be an object");
+  // the per-Channel link field of the Link groups is gone
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"link\":\"A\"}") == "unknown field link");
+  assert(patch(m, "{\"linkGroup\":\"A\",\"mute\":true}") == "missing ch");
+  assert(link(m, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
+  assert(tick(m, 0, "delay", 0, true, "bus") == "Input channels have no delay link");
+  assert(port.w.empty());
 
-  // delay is not linked in A: allowed, and the gain is taken over
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"delayUs\":1000,\"link\":\"A\"}").empty());
-  DynamicJsonDocument st = stateOf(m);
-  assert(st["outs"][1]["gain"] == -3 && st["outs"][1]["delaySamples"] == 48);
-  // already a member: editing a linked aspect together with the same link is an ordinary edit
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"gain\":2,\"link\":\"A\"}").empty());
-  assert(stateOf(m)["outs"][0]["gain"] == 2);
-  // first member of an empty group: nothing to take over
-  assert(patch(m, "{\"linkGroup\":\"C\",\"gain\":true}").empty());
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":5,\"gain\":-1,\"link\":\"C\"}").empty());
+  // like every edit: made against another Preset it is a conflict, and it is Autosaved
+  m.setPreset(1);
+  MatrixEditResult r = edit(m, "{\"link\":{\"side\":\"out\",\"op\":\"add\"},\"preset\":0}");
+  assert(r.status == MATRIX_EDIT_CONFLICT);
+  m.markSaved();
+  r = edit(m, "{\"link\":{\"side\":\"out\",\"op\":\"add\"},\"preset\":1}", 100);
+  assert(r.ok() && m.dirty() && !m.saveDue(100) && m.saveDue(100 + MATRIX_SAVE_DELAY_MS));
+  assert(m.savePreset() != before);
 }
 
-static void eachLinkAspectCanBeEnabledIndependently()
-{
-  FakePort port;
-  MatrixModel m(port, 2, 8, 4);
-  patch(m, "{\"ch\":\"out\",\"idx\":2,\"link\":\"B\"}");
-  patch(m, "{\"ch\":\"out\",\"idx\":3,\"link\":\"B\"}");
-  patch(m, "{\"linkGroup\":\"B\",\"gain\":true}");
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":2,\"gain\":4,\"delayUs\":1000,\"mute\":false}").empty());
-  DynamicJsonDocument st = stateOf(m);
-  assert(st["outs"][3]["gain"] == 4);
-  assert(st["outs"][3]["delaySamples"] == 0 && st["outs"][3]["mute"] == true);
-  assert(!patch(m, "{\"linkGroup\":\"bus\",\"delay\":true}").empty());
-}
-
-static void enablingAnAspectMakesExistingMembersConsistent()
-{
-  FakePort port;
-  MatrixModel m(port, 2, 8, 4);
-  patch(m, "{\"ch\":\"out\",\"idx\":4,\"mute\":false,\"gain\":2,\"link\":\"D\"}");
-  patch(m, "{\"ch\":\"out\",\"idx\":5,\"mute\":false,\"gain\":-12,\"link\":\"D\"}");
-  port.w.clear();
-  assert(patch(m, "{\"linkGroup\":\"D\",\"gain\":true}").empty());
-  DynamicJsonDocument st = stateOf(m);
-  assert(st["outs"][4]["gain"] == 2 && st["outs"][5]["gain"] == 2);
-  assert(only(port, 'g').size() == 1 && only(port, 'g')[0].idx == 5);
-
-  patch(m, "{\"ch\":\"bus\",\"idx\":0,\"link\":\"bus\"}");
-  patch(m, "{\"ch\":\"bus\",\"idx\":1,\"link\":\"bus\"}");
-  patch(m, "{\"linkGroup\":\"bus\",\"mute\":true}");
-  port.w.clear();
-  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"mute\":true}").empty());
-  assert(only(port, 'g').size() == 2);
-  assert(only(port, 'g')[0].val == 0.0 && only(port, 'g')[1].val == 0.0);
-}
-
-static void linkGroupsRoundTripAndUndoTogether()
+static void linksRoundTripThroughPresetsAndUndo()
 {
   FakePort port;
   MatrixModel a(port, 2, 8, 4);
-  patch(a, "{\"ch\":\"out\",\"idx\":0,\"link\":\"C\"}");
-  patch(a, "{\"ch\":\"out\",\"idx\":1,\"link\":\"C\"}");
-  patch(a, "{\"linkGroup\":\"C\",\"mute\":true,\"filters\":true,\"gain\":true,\"delay\":false}");
-  patch(a, "{\"ch\":\"bus\",\"idx\":0,\"link\":\"bus\"}");
-  patch(a, "{\"linkGroup\":\"bus\",\"filters\":true}");
-  std::string saved = a.savePreset();
+  assert(link(a, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  assert(link(a, "{\"side\":\"out\",\"i\":0,\"name\":\"Mains\"}").empty());
+  assert(tick(a, 0, "gain", 5).empty());
+  assert(tick(a, 0, "gain", 2).empty());
+  assert(tick(a, 0, "delay", 1).empty());
+  assert(link(a, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
+  assert(tick(a, 0, "filters", 1, true, "bus").empty());
+  const std::string saved = a.savePreset();
   FakePort port2;
   MatrixModel b(port2, 2, 8, 4);
   assert(b.loadPreset(saved).empty() && b.savePreset() == saved);
   DynamicJsonDocument st = stateOf(b);
-  assert(st["links"]["outs"][2]["mute"] == true && st["links"]["outs"][2]["delay"] == false);
-  assert(std::string(st["outs"][1]["link"].as<const char*>()) == "C");
-  const std::string before = b.savePreset();
-  patch(b, "{\"ch\":\"out\",\"idx\":0,\"mute\":false}");
+  assert(std::string(linkOf(st, "out", 0)["name"].as<const char*>()) == "Mains");
+  assert(cell(st, 0, "gain", 5) == "on" && cell(st, 0, "delay", 1) == "on");
+  assert(cell(st, 0, "filters", 1, "bus") == "on");
+
+  // the tick order survives: Output 6, ticked first, is still the reference
+  assert(patch(b, "{\"ch\":\"out\",\"idx\":5,\"gain\":-9}").empty());
+  assert(patch(b, "{\"ch\":\"out\",\"idx\":7,\"gain\":3}").empty());
+  assert(tick(b, 0, "gain", 7).empty());
+  assert(stateOf(b)["outs"][7]["gain"] == -9);
+
+  // undo takes back a tick together with the values it copied
   b.undo();
-  assert(b.savePreset() == before);
+  st = stateOf(b);
+  assert(st["outs"][7]["gain"] == 3 && cell(st, 0, "gain", 7) == "off");
+  const std::string kept = b.savePreset();
+  assert(link(b, "{\"side\":\"out\",\"i\":0,\"op\":\"del\"}").empty());
+  b.undo();
+  assert(b.savePreset() == kept);
 }
 
-// A Link group edit is addressed by the Link group's id; the Channel field never names one.
-static void linkGroupEditsAreAddressedAsLinkGroups()
+static void badLinksInAPresetFileAreRejected()
 {
   FakePort port;
-  MatrixModel m(port, 2, 8, 4);
-  const std::string before = m.savePreset();
-  assert(patch(m, "{\"ch\":\"link\",\"scope\":\"out\",\"group\":\"A\",\"mute\":true}") == "unknown channel kind");
-  assert(patch(m, "{\"linkGroup\":\"E\",\"mute\":true}") == "no such Link group");
-  assert(patch(m, "{\"linkGroup\":\"\",\"mute\":true}") == "no such Link group");
-  assert(patch(m, "{\"linkGroup\":3,\"mute\":true}") == "no such Link group");
-  assert(patch(m, "{\"linkGroup\":\"A\",\"ch\":\"out\",\"mute\":true}") == "unknown field ch");
-  assert(patch(m, "{\"linkGroup\":\"A\"}") == "missing linked aspect");
-  assert(patch(m, "{\"linkGroup\":\"A\",\"mute\":1}") == "mute must be true or false");
-  assert(patch(m, "{\"linkGroup\":\"bus\",\"delay\":true}") == "Input channels have no delay link");
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"link\":\"bus\"}") == "Link group outside the Channel's scope");
-  assert(m.savePreset() == before && port.w.empty());
-
-  MatrixEditResult r = edit(m, "{\"linkGroup\":\"bus\",\"gain\":true,\"preset\":0}");
-  assert(r.ok());
-  assert(stateOf(m)["links"]["bus"]["gain"] == true);
-  r = edit(m, "{\"linkGroup\":\"B\",\"gain\":true,\"preset\":1}");
-  assert(r.status == MATRIX_EDIT_CONFLICT);
-  assert(stateOf(m)["links"]["outs"][1]["gain"] == false);
-}
-
-// Presets saved before the Link group request was renamed (format v3) keep their
-// Link groups, memberships and linked aspects. Fixture written by commit 7930f62.
-static void v3PresetKeepsLinkGroupsAndLinkedAspects()
-{
-  const char* v3 = R"({"v":3,"spdif":0,"links":{"bus":{"mute":false,"filters":true,"gain":false},"outs":[{"mute":true,"filters":false,"gain":true,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":true}]},"buses":[{"name":"Bus 1","source":0,"mute":false,"gain":0,"gainBypass":false,"link":"bus","slots":[]},{"name":"Bus 2","source":1,"mute":false,"gain":0,"gainBypass":false,"link":"bus","slots":[]}],"outs":[{"name":"Output 1","route":0,"mute":false,"gain":-3,"gainBypass":false,"link":"A","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 2","route":1,"mute":false,"gain":-3,"gainBypass":false,"link":"A","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 3","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 4","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 5","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"D","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 6","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 7","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 8","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]}]})";
-  FakePort port;
-  MatrixModel m(port, 2, 8, 4);
-  assert(m.loadPreset(v3).empty());
-  assert(m.savePreset() == v3);
-  DynamicJsonDocument st = stateOf(m);
-  assert(st["links"]["bus"]["filters"] == true && st["links"]["bus"]["mute"] == false);
-  assert(st["links"]["outs"][0]["mute"] == true && st["links"]["outs"][0]["gain"] == true);
-  assert(st["links"]["outs"][0]["filters"] == false && st["links"]["outs"][0]["delay"] == false);
-  assert(st["links"]["outs"][3]["delay"] == true);
-  assert(std::string(st["buses"][1]["link"].as<const char*>()) == "bus");
-  assert(std::string(st["outs"][1]["link"].as<const char*>()) == "A");
-  assert(std::string(st["outs"][4]["link"].as<const char*>()) == "D");
-  assert(std::string(st["outs"][2]["link"].as<const char*>()) == "");
-
-  // Linked gain still moves Link group A together; unlinked delay does not.
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"gain\":-6,\"delayUs\":1000}").empty());
-  st = stateOf(m);
-  assert(st["outs"][0]["gain"] == -6 && st["outs"][0]["delaySamples"] == 0);
+  MatrixModel a(port, 2, 8, 4);
+  const std::string saved = a.savePreset();
+  assert(saved.find("\"links\":{\"bus\":[],\"out\":[]}") != std::string::npos);
+  const char* bad[] = {
+    "{\"out\":[{\"name\":\"A\",\"mute\":[0]},{\"name\":\"B\",\"mute\":[0]}]}",  // two Links, one aspect
+    "{\"out\":[{\"name\":\"A\",\"mute\":[0,0]}]}",
+    "{\"out\":[{\"name\":\"A\",\"mute\":[8]}]}",
+    "{\"bus\":[{\"name\":\"A\",\"delay\":[0]}]}",
+    "{\"out\":[{\"name\":\"A\",\"polarity\":[0]}]}",
+    "{\"out\":[{\"name\":\"\",\"mute\":[]}]}",
+    "{\"out\":[{\"mute\":[]}]}",
+    "{\"out\":[{\"name\":\"A\",\"mute\":0}]}",
+    "{\"out\":[{\"name\":\"A\"},{\"name\":\"B\"},{\"name\":\"C\"},{\"name\":\"D\"},{\"name\":\"E\"}]}",
+    "{\"out\":{}}",
+    "[]",
+  };
+  FakePort port2;
+  MatrixModel b(port2, 2, 8, 4);
+  for (const char* links : bad)
+  {
+    std::string file = saved;
+    file.replace(file.find("{\"bus\":[],\"out\":[]}"), strlen("{\"bus\":[],\"out\":[]}"), links);
+    assert(!b.loadPreset(file).empty());
+  }
+  std::string good = saved;
+  good.replace(good.find("{\"bus\":[],\"out\":[]}"), strlen("{\"bus\":[],\"out\":[]}"),
+               "{\"out\":[{\"name\":\"A\",\"mute\":[3,0]},{\"name\":\"B\",\"mute\":[1]}]}");
+  assert(b.loadPreset(good).empty());
+  assert(port2.w.empty());
 }
 
 static void editResultsDistinguishSuccessBadRequestAndConflict()
@@ -2339,7 +2441,7 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
     }
   for (int o = 0; o < 8; o++)
   {
-    snprintf(json, sizeof(json), "{\"ch\":\"out\",\"idx\":%d,\"name\":\"0123456789abcdef\",\"link\":\"A\",\"polarity\":true,\"delayUs\":1000}", o);
+    snprintf(json, sizeof(json), "{\"ch\":\"out\",\"idx\":%d,\"name\":\"0123456789abcdef\",\"polarity\":true,\"delayUs\":1000}", o);
     assert(patch(full, json).empty());
     for (int k = 0; k < nbiquad; k++)
     {
@@ -2347,17 +2449,32 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
       assert(patch(full, json).empty());
     }
   }
+  // four Links a side with the longest names; every Output channel is ticked in every column
+  for (const char* side : { "bus", "out" })
+    for (int i = 0; i < MATRIX_MAX_LINKS; i++)
+    {
+      snprintf(json, sizeof(json), "{\"side\":\"%s\",\"op\":\"add\"}", side);
+      assert(link(full, json).empty());
+      snprintf(json, sizeof(json), "{\"side\":\"%s\",\"i\":%d,\"name\":\"Link 6789abcdef%d\"}", side, i, i);
+      assert(link(full, json).empty());
+    }
+  for (const char* aspect : { "mute", "filters", "gain", "delay" })
+    for (int o = 0; o < 8; o++)
+    {
+      snprintf(json, sizeof(json), "{\"side\":\"out\",\"i\":%d,\"aspect\":\"%s\",\"ch\":%d,\"on\":true}", o / 2, aspect, o);
+      assert(link(full, json).empty());
+    }
   const std::string file = full.savePreset();
   FakePort port2;
   MatrixModel m(port2, 2, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES);
   assert(m.importPreset(file, 0, 0).ok());
   assert(m.savePreset() == file);
 
-  // a hand-written version 1 file with the shortest keys and every Slot taken loads too
+  // a hand-written file with the shortest keys and every Slot taken loads too
   std::string slots;
   for (int k = 0; k < nbiquad; k++)
     slots += std::string(k ? "," : "") + "{\"freq\":1e3,\"q\":1,\"gain\":0,\"bypass\":true}";
-  std::string terse = "{\"v\":1,\"buses\":[";
+  std::string terse = "{\"v\":4,\"buses\":[";
   for (int b = 0; b < 2; b++)
     terse += std::string(b ? "," : "") + "{\"name\":\"\",\"mute\":true,\"gain\":0,\"source\":0,\"slots\":[" + slots + "]}";
   terse += "],\"outs\":[";
@@ -2367,7 +2484,7 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
   assert(m.importPreset(terse, 0, 0).ok());
 
   // the same size, but far more JSON values than any valid Preset: refused, not retried bigger
-  std::string bloated = "{\"v\":3,\"x\":[";
+  std::string bloated = "{\"v\":4,\"x\":[";
   while (bloated.size() < file.size()) bloated += "0,";
   bloated += "0]}";
   const std::string before = m.savePreset();
@@ -2396,14 +2513,12 @@ int main()
   editResultsDistinguishSuccessBadRequestAndConflict();
   editStatusesMapToDistinctHttpReplies();
   stateCarriesTheActivePreset();
-  linkMembershipHasSeparateBusAndOutputScopes();
-  linkedAspectsPropagateAndJoiningCopiesAbsoluteValues();
-  joiningRejectsLinkedSettingsInTheSamePatch();
-  eachLinkAspectCanBeEnabledIndependently();
-  enablingAnAspectMakesExistingMembersConsistent();
-  linkGroupsRoundTripAndUndoTogether();
-  linkGroupEditsAreAddressedAsLinkGroups();
-  v3PresetKeepsLinkGroupsAndLinkedAspects();
+  addingLinksGivesTheNextFreeDefaultNameUpToFour();
+  ticksShareAnAspectAndATickCopiesFromTheFirstMember();
+  aChannelIsInAtMostOneLinkPerAspect();
+  linkPatchesAreValidated();
+  linksRoundTripThroughPresetsAndUndo();
+  badLinksInAPresetFileAreRejected();
   delayMicrosecondsRoundToSamples();
   delayBoundaryIs40ms();
   delayLimitFollowsThePlugin();
@@ -2444,7 +2559,7 @@ int main()
   garbageDesignAndOrderAreNeverStored();
   presetSlotFieldsAreTypeChecked();
   slotRulesAreTheSameForEditsAndPresets();
-  presetVersionIsBumpedAndOldOnesStillLoad();
+  presetVersionIsBumpedAndOlderOnesAreRefused();
   undoRestoresTheLastAcceptedPatch();
   spdifOutDefaultsAndPairs();
   spdifOutEmitsLeftAndRightMuxWrites();

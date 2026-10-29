@@ -66,10 +66,22 @@ struct MatrixCoef
 
 #define MATRIX_MAX_BUS 2
 #define MATRIX_MAX_OUT 8
-#define MATRIX_OUT_LINKS 4  // Output Link groups A..D
+#define MATRIX_MAX_LINKS 4  // Links per side (Input A..D, Output A..D)
 #define MATRIX_MAX_DELAY_SAMPLES 1920  // 40 ms at 48 kHz
 #define MATRIX_SAVE_DELAY_MS 2000
 #define MATRIX_RAMP_MS 20  // gain slew to settle before a route/Source switch or a biquad write
+
+/*! The aspects a Link shares (GLOSSARY: Link), in the order of the Links page's columns.
+ *  Which of them a side offers, and which cells exist, is decided by the model. */
+enum MatrixLinkAspect
+{
+  MATRIX_ASPECT_MUTE,
+  MATRIX_ASPECT_FILTERS,   // Slot types, parameters and bypass
+  MATRIX_ASPECT_GAIN,      // gain and gain bypass
+  MATRIX_ASPECT_DELAY,     // delay and delay bypass; Output channels only
+  MATRIX_ASPECT_POLARITY,  // Output channels only
+  MATRIX_ASPECT_COUNT
+};
 
 /*! A Channel whose filter, Source or route differs after a Preset load: it takes the
  *  shared gain ramp (ramp down, wait MATRIX_RAMP_MS, the load's writes, ramp up).
@@ -119,7 +131,7 @@ public:
    *  Output delay limit in samples (0 = unknown), capped at MATRIX_MAX_DELAY_SAMPLES. */
   MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad = 0, int maxDelay = 0 );
 
-  /*! Applies a patch {"ch":"bus"|"out","idx":n, name, mute, gain, link, source (Bus), route (Output),
+  /*! Applies a patch {"ch":"bus"|"out","idx":n, name, mute, gain, source (Bus), route (Output),
    *  gainBypass, and on Outputs only polarity (bool), delayUs (rounded to whole samples, max 40 ms)
    *  and delayBypass,
    *  slot: {"op":"add", type, design, order, freq, q, gain, slope} | {"op":"del","i"} | {"op":"set","i", the same, bypass},
@@ -131,9 +143,16 @@ public:
    *  Add-on B config: {"ch":"addon","i2c":[addr, reg, data]} (bytes 0-255); written at once, no ramp.
    *  Preset name of the active Preset: {"ch":"preset","name":s} (at most MATRIX_NAME_LEN bytes,
    *  "" = none); no DSP write, Autosaved like any change, stateJson "presetname".
-   *  Linked aspects of a Link group: {"linkGroup":"bus"|"A".."D", "mute"|"filters"|"gain"|"delay":bool}
-   *  ("bus" is the Buses' Link group, A..D the Outputs'). Buses cannot link delay. A Channel
-   *  joining a Link group takes over its linked aspects, so a patch that joins cannot also set them.
+   *  Links of a side ("bus" = Input channels, "out" = Output channels), at most MATRIX_MAX_LINKS each:
+   *  {"link":{"side":s,"op":"add"}} adds one with the next free default name (Input A.. / Output A..),
+   *  {"link":{"side":s,"i":n,"op":"del"}} deletes one, {"link":{"side":s,"i":n,"name":t}} renames one,
+   *  {"link":{"side":s,"i":n,"aspect":a,"ch":idx,"on":bool}} ticks or unticks a cell. A Channel is in
+   *  at most one Link per aspect; a cell that does not exist or is held by another Link is rejected.
+   *  A tick into a column that already has one copies the aspect's values from the column's first
+   *  member; unticking and deleting keep every value. An edit of a linked aspect on a member writes
+   *  the same values to the other members of that column. stateJson "links" reports per side the
+   *  offered aspects and per Link and aspect one cell per Channel: true (ticked), false (free),
+   *  "n/a" (no such cell) or "held by <Link name>".
    *  Slots sit on the Channel's biquads in the order added, each taking cost() of them: Butterworth
    *  order n = ceil(n/2), Linkwitz-Riley order n = n/2, everything else 1. An add or a type/order
    *  change that would exceed the budget is rejected.
@@ -244,7 +263,7 @@ private:
   void reset( void );
   void saveUndo( void );
   std::string applyPatch( JsonObject patch, uint32_t nowMs );
-  std::string applyLinkGroup( JsonObject patch, uint32_t nowMs );
+  std::string applyLink( JsonObject patch, uint32_t nowMs );
   std::string applyPresetName( JsonObject patch, uint32_t nowMs );
 
   enum SlotType { SLOT_PEQ, SLOT_HP, SLOT_LP, SLOT_LSHELF, SLOT_HSHELF, SLOT_PHASE };
@@ -276,14 +295,24 @@ private:
     int delay;         // samples, Outputs only
     bool delayBypass;  // Outputs only
     int sel;    // Bus: Source code; Output: route
-    int link;   // -1 = none; Bus uses 0, Outputs use 0..3 (A..D)
     std::vector<Slot> slots;
   };
 
-  struct LinkGroup
+  /*! A Link of one side: per aspect the member Channels in tick order (the first is the
+   *  reference a new member copies from). */
+  struct Link
   {
-    bool mute, filters, gain, delay;
+    std::string name;
+    std::vector<int> members[MATRIX_ASPECT_COUNT];
   };
+  typedef std::vector<Link> LinkList;  // one side's Links, at most MATRIX_MAX_LINKS
+
+  bool aspectOffered( MatrixChannelKind side, int aspect ) const;
+  bool cellExists( MatrixChannelKind side, int aspect, int ch ) const;
+  static int holder( const LinkList& links, int aspect, int ch );  // the Link holding the cell, or -1
+  static void copyAspect( int aspect, const Channel& from, Channel& to );
+  std::string readLinks( JsonArray arr, MatrixChannelKind side, LinkList& out ) const;
+  void putLinks( JsonObject side, MatrixChannelKind kind ) const;
 
   typedef MatrixCoef Coef;
 
@@ -325,8 +354,7 @@ private:
   int maxDelay_;  // samples: the plugin's maxdly, at most MATRIX_MAX_DELAY_SAMPLES
   Channel bus_[MATRIX_MAX_BUS];
   Channel out_[MATRIX_MAX_OUT];
-  LinkGroup busLink_;
-  LinkGroup outLink_[MATRIX_OUT_LINKS];
+  LinkList links_[2];  // by MatrixChannelKind
   uint32_t spdif_;  // left code of the SPDIF out pair
   MatrixAddOn addOn_;
   std::string name_;  // Preset name, "" = none
@@ -343,8 +371,7 @@ private:
     std::string name;
     Channel bus[MATRIX_MAX_BUS];
     Channel out[MATRIX_MAX_OUT];
-    LinkGroup busLink;
-    LinkGroup outLink[MATRIX_OUT_LINKS];
+    LinkList links[2];
     bool dirty;
     uint32_t lastChange;
   } undo_;
@@ -355,8 +382,7 @@ public:
   {
     Channel bus[MATRIX_MAX_BUS];
     Channel out[MATRIX_MAX_OUT];
-    LinkGroup busLink;
-    LinkGroup outLink[MATRIX_OUT_LINKS];
+    LinkList links[2];
     uint32_t spdif;
     MatrixAddOn addOn;  // the file's optional "addon"; not set: keep the current config
     std::string name;   // the file's optional Preset "name"; "" if it has none
