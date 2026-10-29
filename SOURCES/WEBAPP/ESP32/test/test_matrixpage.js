@@ -129,6 +129,7 @@ async function main() {
   namingTests();
   filterOnlyInputTests();
   await linksPageTests();
+  await inputLinksGridTests();
   console.log("matrix page tests passed");
 }
 
@@ -298,6 +299,62 @@ async function linksPageTests() {
   assert.strictEqual(element("main").style.display, "");
   assert.strictEqual(element("lnk").style.display, "none");
   assert(/<div id="lnk" style="display:none">/.test(header));
+}
+
+// The Inputs grid: Input 1-4 as rows; Input 3/4 offer only Filters, and the greying, holders
+// and ticks come from st.links like on the Outputs side.
+async function inputLinksGridTests() {
+  const posts = [];
+  context.fetch = (url, options) => {
+    posts.push({ url, body: JSON.parse(options.body) });
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(context.st)) });
+  };
+  context.document.getElementById = element;
+  context.document.activeElement = null;
+  context.draw = realDraw;
+  context.view = null;
+  context.activePreset = 1;
+  context.st = linksState();
+  const filterOnly = (name, after) => ({ name, after, used: 0, budget: 10, free: 10, slots: [] });
+  context.st.buses = [Object.assign({}, context.st.buses[0], { name: "Input 1" }),
+    Object.assign({}, context.st.buses[0], { name: "Input 2" }), filterOnly("Mains L", 0), filterOnly("Mains R", 1)];
+  context.st.links.bus.links = [
+    { name: "System", cells: { mute: [true, true, "n/a", "n/a"], filters: [true, false, true, false],
+      gain: [true, false, "n/a", "n/a"] } },
+    { name: "Input B", cells: { mute: ["held by System", "held by System", "n/a", "n/a"],
+      filters: ["held by System", false, "held by System", false], gain: ["held by System", false, "n/a", "n/a"] } },
+  ];
+  context.openL();
+  context.linkSide("bus");
+  const html = element("lcards").innerHTML;
+  assert(/value="System"/.test(html) && /value="Input B"/.test(html), "one card per Input Link");
+  const heads = (card) => [...html.split("<table")[card + 1].matchAll(/<th\b([^>]*)>(\w+)<\/th>/g)]
+    .map((m) => [m[2], /\binc\b/.test(m[1])]);
+  assert.deepStrictEqual(heads(0), [["Mute", false], ["Filters", false], ["Gain", true]],
+    "the Inputs side has Mute, Filters, Gain; a single tick is incomplete");
+  assert.deepStrictEqual(heads(1), [["Mute", false], ["Filters", false], ["Gain", false]]);
+  const text = visibleText(html);
+  assert(/1 Input 1[^]*2 Input 2[^]*3 Mains L[^]*4 Mains R/.test(text), "Input 1-4 are the rows: " + text);
+  const c = cells(html);
+  assert.strictEqual(c.length, 2 * 4 * 3);
+  const at = (card, aspect, ch) => c[card * 12 + ch * 3 + ["mute", "filters", "gain"].indexOf(aspect)];
+  for (const ch of [2, 3])
+    for (const a of ["mute", "gain"])
+      assert(at(0, a, ch).disabled && !at(0, a, ch).checked && at(0, a, ch).title == "n/a",
+        "Input " + (ch + 1) + " has no " + a + " cell");
+  assert(at(0, "filters", 2).checked && !at(0, "filters", 2).disabled, "Input 3 shares filters with Input 1");
+  assert(!at(0, "filters", 3).disabled && !at(0, "filters", 3).checked, "Input 4 can be ticked for filters");
+  const held = at(1, "filters", 2);
+  assert(held.disabled && held.title == "held by System", "a held Input 3 cell names its Link");
+  assert(!at(1, "filters", 3).disabled);
+
+  at(0, "filters", 3).change.call({ checked: true }, {});
+  await flush();
+  assert.deepStrictEqual(posts.pop().body, { link: { side: "bus", i: 0, aspect: "filters", ch: 3, on: true }, preset: 1 });
+  at(0, "mute", 1).change.call({ checked: false }, {});
+  await flush();
+  assert.deepStrictEqual(posts.pop().body.link, { side: "bus", i: 0, aspect: "mute", ch: 1, on: false });
+  context.closeL();
 }
 
 // ---- Commit: text fields send on Enter, Tab or click outside, never while typing.

@@ -10,7 +10,7 @@ implementation SOURCES/filterfile/aurorafilter.py. Python standard library only.
 Not covered: the DSP itself, the firmware's float rounding, its timing and heap. Preset files are
 read leniently, not with the firmware's checks.
 
-Run: python3 SOURCES/WEBAPP/ESP32/mock/matrixmock.py [--port 8080] [--nout 8] [--nbiquad 10]
+Run: python3 SOURCES/WEBAPP/ESP32/mock/matrixmock.py [--port 8080] [--nbus 4] [--nout 8] [--nbiquad 10]
 then open http://localhost:8080/
 """
 import argparse
@@ -851,21 +851,31 @@ def make_server(host='127.0.0.1', port=8080, matrix=None, latency=0.0, quiet=Fal
     return srv
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--host', default='127.0.0.1', help='address to listen on (0.0.0.0: reachable from a phone)')
     ap.add_argument('--port', type=int, default=8080)
-    ap.add_argument('--nbus', type=int, default=2, choices=(1, 2))
+    ap.add_argument('--nbus', type=int, default=4, choices=range(1, 5), metavar='1-4',
+                    help='Input channels (default 4); from Input 3 on they are filter-only')
     ap.add_argument('--nout', type=int, default=8, choices=range(1, 9), metavar='1-8')
     ap.add_argument('--nbiquad', type=int, default=10, help='Biquad budget per Channel (default 10)')
     ap.add_argument('--maxdly', type=int, default=MAX_DELAY, help='Output delay limit in samples')
     ap.add_argument('--latency', type=float, default=0.0, help='seconds before every reply, to try slow replies')
     ap.add_argument('--empty', action='store_true', help='start with default Presets instead of the demo')
     ap.add_argument('-q', '--quiet', action='store_true', help='do not log requests')
-    a = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def matrix_from_args(a):
     m = Matrix(a.nbus, a.nout, a.nbiquad, a.maxdly)
     if not a.empty:
         demo(m)
+    return m
+
+
+def main(argv=None):
+    a = parse_args(argv)
+    m = matrix_from_args(a)
     srv = make_server(a.host, a.port, m, a.latency, a.quiet)
     print('Matrix page mock on http://%s:%d/ (Ctrl+C stops it)' % ('localhost' if a.host == '127.0.0.1' else a.host,
                                                                    srv.server_address[1]))

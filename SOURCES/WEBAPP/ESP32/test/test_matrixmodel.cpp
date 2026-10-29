@@ -2650,6 +2650,74 @@ static void filterOnlyInputsHaveOnlyTheFiltersCell()
   assert(!b.loadPreset(file).empty());
 }
 
+// The Inputs side works like the Outputs side: a later tick copies the reference's values, an
+// edit on any member goes to the column, and unticking or deleting keeps the values.
+static void inputLinksCopyAndPropagateLikeOutputLinks()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"mute\":false,\"gain\":-3}").empty());
+  assert(addSlot(m, "\"type\":\"peq\",\"freq\":80,\"gain\":-2", "bus", 0).empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"mute\":false,\"gain\":4}").empty());
+  assert(link(m, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
+  for (const char* a : { "filters", "gain" })
+    assert(tick(m, 0, a, 0, true, "bus").empty());
+
+  // ticking Input 2 into Gain takes over Input 1's gain, and nothing else
+  port.w.clear(); port.bq.clear();
+  assert(tick(m, 0, "gain", 1, true, "bus").empty());
+  DynamicJsonDocument st = stateOf(m);
+  assert(st["buses"][1]["gain"] == -3 && st["buses"][1]["slots"].size() == 0);
+  assert(only(port, 'g').size() == 1 && only(port, 'g')[0].kind == MATRIX_BUS && only(port, 'g')[0].idx == 1);
+  assert(port.bq.empty());
+
+  // ticking Input 3 into Filters takes over Input 1's Slots; Input 3 has no gain block to write
+  port.w.clear(); port.bq.clear();
+  assert(tick(m, 0, "filters", 2, true, "bus").empty());
+  st = stateOf(m);
+  assert(st["buses"][2]["slots"].size() == 1 && st["buses"][2]["slots"][0]["freq"] == 80);
+  assert(!port.bq.empty());
+  for (size_t i = 0; i < port.bq.size(); i++)
+    assert(port.bq[i].kind == MATRIX_BUS && port.bq[i].idx == 2);
+  assert(only(port, 'g').empty());
+
+  // an edit on Input 3's filters goes to Input 1; a gain edit on Input 2 goes to Input 1
+  port.w.clear(); port.bq.clear();
+  assert(setSlot(m, 0, "\"freq\":90", "bus", 2).empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"gain\":-6}").empty());
+  st = stateOf(m);
+  assert(st["buses"][0]["slots"][0]["freq"] == 90 && st["buses"][2]["slots"][0]["freq"] == 90);
+  assert(st["buses"][1]["slots"].size() == 0 && st["buses"][3]["slots"].size() == 0);
+  assert(st["buses"][0]["gain"] == -6 && st["buses"][1]["gain"] == -6);
+  for (size_t i = 0; i < port.w.size(); i++)
+    assert(!(port.w[i].type == 'g' && port.w[i].kind == MATRIX_BUS && port.w[i].idx >= 2));
+
+  // nothing is ticked for mute: Input 1 and 2 mute independently
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"mute\":true}").empty());
+  st = stateOf(m);
+  assert(st["buses"][0]["mute"] == false && st["buses"][1]["mute"] == true);
+
+  // Input 3 is held by Input A for filters; another Input Link can't take it
+  assert(link(m, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
+  assert(tick(m, 1, "filters", 2, true, "bus") == "Input 3 is in Input A for filters");
+  st = stateOf(m);
+  assert(cell(st, 1, "filters", 2, "bus") == "held by Input A");
+  assert(cell(st, 1, "mute", 2, "bus") == "n/a" && cell(st, 1, "filters", 3, "bus") == "off");
+
+  // unticking Input 3 keeps its Slots, and it no longer follows Input 1
+  assert(tick(m, 0, "filters", 2, false, "bus").empty());
+  assert(setSlot(m, 0, "\"freq\":100", "bus", 0).empty());
+  st = stateOf(m);
+  assert(st["buses"][2]["slots"][0]["freq"] == 90 && st["buses"][0]["slots"][0]["freq"] == 100);
+
+  // deleting the Link keeps the values, and the gains are independent again
+  assert(link(m, "{\"side\":\"bus\",\"i\":0,\"op\":\"del\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"gain\":0}").empty());
+  st = stateOf(m);
+  assert(st["buses"][0]["gain"] == 0 && st["buses"][1]["gain"] == -6);
+  assert(std::string(linkOf(st, "bus", 0)["name"].as<const char*>()) == "Input B");
+}
+
 static void channelKindNamesOnlyBusAndOut()
 {
   MatrixChannelKind kind = MATRIX_OUT;
@@ -2729,6 +2797,7 @@ int main()
   filterOnlyInputSlotsWriteBiquadsWithoutAGainRamp();
   presetOfFilterOnlyInputsHoldsNameAndSlotsOnly();
   filterOnlyInputsHaveOnlyTheFiltersCell();
+  inputLinksCopyAndPropagateLikeOutputLinks();
   applyAllEmitsFullWriteSet();
   writeBaselineWritesTheWholeBaseline();
   muteAndGainWrites();

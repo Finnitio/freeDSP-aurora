@@ -215,3 +215,44 @@ def test_preset_export_imports_back(url):
     status, body = call(url, '/matrix/import?preset=3', exported)
     assert status == 200
     assert json.loads(body)['presetname'] == json.loads(exported).get('name', '')
+
+
+def test_input_links_tick_copy_and_follow(url):
+    call(url, '/matrix', {'ch': 'bus', 'idx': 0, 'gain': -3, 'slots': [{'type': 'peq', 'freq': 80, 'gain': -2}],
+                          'preset': 0})
+    call(url, '/matrix', {'ch': 'bus', 'idx': 1, 'gain': 4, 'preset': 0})
+    assert link(url, side='bus', op='add')[0] == 200
+    for aspect, ch in (('gain', 0), ('gain', 1), ('filters', 0), ('filters', 2)):
+        assert link(url, side='bus', i=0, aspect=aspect, ch=ch, on=True)[0] == 200
+    s = state(url)
+    assert s['buses'][1]['gain'] == -3 and s['buses'][1]['used'] == 0  # copied from Input 1, gain only
+    assert s['buses'][2]['slots'][0]['freq'] == 80  # Input 3 shares Input 1's filters
+    cells = s['links']['bus']['links'][0]['cells']
+    assert cells == {'mute': [False, False, 'n/a', 'n/a'], 'filters': [True, False, True, False],
+                     'gain': [True, True, 'n/a', 'n/a']}
+    # an edit on Input 3's filters goes to Input 1, a gain edit on Input 2 to Input 1
+    call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'slot': {'op': 'set', 'i': 0, 'freq': 90}, 'preset': 0})
+    call(url, '/matrix', {'ch': 'bus', 'idx': 1, 'gain': -6, 'preset': 0})
+    s = state(url)
+    assert s['buses'][0]['slots'][0]['freq'] == 90 and s['buses'][0]['gain'] == -6
+    assert s['buses'][3]['used'] == 0
+    # a second Input Link sees Input 3 held
+    assert link(url, side='bus', op='add')[0] == 200
+    assert link(url, side='bus', i=1, aspect='filters', ch=2, on=True) == (400, 'Input 3 is in Input A for filters')
+    assert state(url)['links']['bus']['links'][1]['cells']['filters'] == ['held by Input A', False,
+                                                                         'held by Input A', False]
+    assert link(url, side='bus', i=1, aspect='mute', ch=3, on=True) == (400, 'Input 4 has no mute')
+    # deleting keeps the values
+    assert link(url, side='bus', i=0, op='del')[0] == 200
+    call(url, '/matrix', {'ch': 'bus', 'idx': 0, 'gain': 0, 'preset': 0})
+    assert state(url)['buses'][1]['gain'] == -6
+
+
+def test_cli_takes_up_to_four_input_channels():
+    for n in (1, 2, 3, 4):
+        assert matrixmock.parse_args(['--nbus', str(n)]).nbus == n
+    assert matrixmock.parse_args([]).nbus == 4
+    with pytest.raises(SystemExit):
+        matrixmock.parse_args(['--nbus', '5'])
+    m = matrixmock.matrix_from_args(matrixmock.parse_args(['--nbus', '3']))
+    assert [b.get('after') for b in m.state()['buses']] == [None, None, 0]
