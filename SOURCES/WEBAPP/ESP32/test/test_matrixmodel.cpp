@@ -1755,7 +1755,7 @@ static void ticksShareAnAspectAndATickCopiesFromTheFirstMember()
     assert(st["outs"][i]["mute"] == true && st["outs"][i]["gain"] == -6);
     assert(st["outs"][i]["delaySamples"] == 96 && st["outs"][i]["slots"][0]["bypass"] == true);
   }
-  assert(st["outs"][0]["polarity"] == false && st["outs"][1]["polarity"] == true);  // not linkable yet
+  assert(st["outs"][0]["polarity"] == false && st["outs"][1]["polarity"] == true);  // polarity is not ticked
   assert(only(port, 'g').size() == 2 && only(port, 'd').size() == 2);
   assert(port.bq.size() == 4);  // two stages, for both Output channels
 
@@ -1809,6 +1809,49 @@ static void aChannelIsInAtMostOneLinkPerAspect()
   assert(stateOf(m)["links"]["out"]["links"][0]["cells"]["filters"][2] == true);
 }
 
+// Polarity is linkable on Output channels (spec: Linked editing); Input channels have no polarity cell.
+static void polarityLinksOutputChannelsOnly()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 4);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":2,\"polarity\":true}").empty());
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  DynamicJsonDocument st = stateOf(m);
+  JsonArray aspects = st["links"]["out"]["aspects"];
+  assert(aspects.size() == 5 && std::string(aspects[4].as<const char*>()) == "polarity");
+  assert(cell(st, 0, "polarity", 0) == "off");
+
+  // the first tick is the reference; a later tick takes over its polarity and writes it
+  assert(tick(m, 0, "polarity", 2).empty());
+  port.w.clear();
+  assert(tick(m, 0, "polarity", 4).empty());
+  st = stateOf(m);
+  assert(st["outs"][4]["polarity"] == true && cell(st, 0, "polarity", 4) == "on");
+  assert(only(port, 'p').size() == 1 && only(port, 'p')[0].idx == 4 && only(port, 'p')[0].val == 1.0);
+
+  // toggling on any member sets it on all, and only polarity follows
+  port.w.clear();
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":4,\"polarity\":false,\"gain\":-2}").empty());
+  st = stateOf(m);
+  assert(st["outs"][2]["polarity"] == false && st["outs"][4]["polarity"] == false);
+  assert(st["outs"][2]["gain"] == 0 && st["outs"][4]["gain"] == -2);
+  assert(only(port, 'p').size() == 2);
+
+  // a Channel is in at most one polarity Link
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  assert(tick(m, 1, "polarity", 4) == "Output 5 is in Output A for polarity");
+  st = stateOf(m);
+  assert(cell(st, 1, "polarity", 2) == "held by Output A");
+
+  // the Inputs side offers no polarity column
+  assert(link(m, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
+  st = stateOf(m);
+  for (JsonVariant a : st["links"]["bus"]["aspects"].as<JsonArray>())
+    assert(std::string(a.as<const char*>()) != "polarity");
+  assert(linkOf(st, "bus", 0)["cells"]["polarity"].isNull());
+  assert(tick(m, 0, "polarity", 0, true, "bus") == "Input channels have no polarity link");
+}
+
 static void linkPatchesAreValidated()
 {
   FakePort port;
@@ -1828,7 +1871,6 @@ static void linkPatchesAreValidated()
   assert(link(m, "{\"side\":\"out\",\"i\":0}") == "missing op, name or aspect");
   assert(link(m, "{\"side\":\"out\",\"i\":0,\"color\":1}") == "unknown field color");
   assert(tick(m, 0, "volume", 0) == "no such aspect");
-  assert(tick(m, 0, "polarity", 0) == "Output channels have no polarity link");
   assert(tick(m, 0, "mute", 8) == "no such channel");
   assert(tick(m, 0, "mute", -1) == "no such channel");
   assert(link(m, "{\"side\":\"out\",\"i\":0,\"aspect\":\"mute\",\"ch\":0,\"on\":1}") == "on must be true or false");
@@ -1860,6 +1902,8 @@ static void linksRoundTripThroughPresetsAndUndo()
   assert(tick(a, 0, "gain", 5).empty());
   assert(tick(a, 0, "gain", 2).empty());
   assert(tick(a, 0, "delay", 1).empty());
+  assert(tick(a, 0, "polarity", 6).empty());
+  assert(tick(a, 0, "polarity", 3).empty());
   assert(link(a, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
   assert(tick(a, 0, "filters", 1, true, "bus").empty());
   const std::string saved = a.savePreset();
@@ -1870,6 +1914,13 @@ static void linksRoundTripThroughPresetsAndUndo()
   assert(std::string(linkOf(st, "out", 0)["name"].as<const char*>()) == "Mains");
   assert(cell(st, 0, "gain", 5) == "on" && cell(st, 0, "delay", 1) == "on");
   assert(cell(st, 0, "filters", 1, "bus") == "on");
+  assert(cell(st, 0, "polarity", 6) == "on" && cell(st, 0, "polarity", 3) == "on");
+  assert(saved.find("\"polarity\":[6,3]") != std::string::npos);
+  // the loaded polarity Link still propagates
+  assert(patch(b, "{\"ch\":\"out\",\"idx\":3,\"polarity\":true}").empty());
+  st = stateOf(b);
+  assert(st["outs"][6]["polarity"] == true && st["outs"][3]["polarity"] == true);
+  assert(st["outs"][2]["polarity"] == false);
 
   // the tick order survives: Output 6, ticked first, is still the reference
   assert(patch(b, "{\"ch\":\"out\",\"idx\":5,\"gain\":-9}").empty());
@@ -1898,7 +1949,7 @@ static void badLinksInAPresetFileAreRejected()
     "{\"out\":[{\"name\":\"A\",\"mute\":[0,0]}]}",
     "{\"out\":[{\"name\":\"A\",\"mute\":[8]}]}",
     "{\"bus\":[{\"name\":\"A\",\"delay\":[0]}]}",
-    "{\"out\":[{\"name\":\"A\",\"polarity\":[0]}]}",
+    "{\"bus\":[{\"name\":\"A\",\"polarity\":[0]}]}",
     "{\"out\":[{\"name\":\"\",\"mute\":[]}]}",
     "{\"out\":[{\"mute\":[]}]}",
     "{\"out\":[{\"name\":\"A\",\"mute\":0}]}",
@@ -2878,6 +2929,7 @@ int main()
   addingLinksGivesTheNextFreeDefaultNameUpToFour();
   ticksShareAnAspectAndATickCopiesFromTheFirstMember();
   aChannelIsInAtMostOneLinkPerAspect();
+  polarityLinksOutputChannelsOnly();
   linkPatchesAreValidated();
   linksRoundTripThroughPresetsAndUndo();
   badLinksInAPresetFileAreRejected();

@@ -146,7 +146,7 @@ def link(url, **f):
 
 def test_demo_has_links_with_held_cells(url):
     links = state(url)['links']['out']
-    assert links['max'] == 4 and links['aspects'] == ['mute', 'filters', 'gain', 'delay']
+    assert links['max'] == 4 and links['aspects'] == ['mute', 'filters', 'gain', 'delay', 'polarity']
     assert [l['name'] for l in links['links']] == ['Woofers', 'Tweeters']
     tweeters = links['links'][1]['cells']
     assert tweeters['mute'][:5] == ['held by Woofers'] * 4 + [False]
@@ -172,11 +172,25 @@ def test_links_tick_copy_and_follow(url):
     assert call(url, '/matrix', {'ch': 'out', 'idx': 0, 'link': 'A'}) == (400, 'unknown field link')
 
 
+def test_polarity_links_output_channels_only(url):
+    call(url, '/matrix', {'ch': 'out', 'idx': 6, 'polarity': True, 'preset': 0})
+    assert link(url, side='out', op='add')[0] == 200
+    for ch in (6, 7):
+        assert link(url, side='out', i=2, aspect='polarity', ch=ch, on=True)[0] == 200
+    assert state(url)['outs'][7]['polarity'] is True  # copied from the first tick
+    call(url, '/matrix', {'ch': 'out', 'idx': 7, 'polarity': False, 'preset': 0})
+    assert state(url)['outs'][6]['polarity'] is False
+    assert json.loads(call(url, '/preset.param')[1])['links']['out'][2]['polarity'] == [6, 7]
+    assert 'polarity' not in state(url)['links']['bus']['aspects']
+    assert link(url, side='bus', op='add')[0] == 200
+    assert link(url, side='bus', i=0, aspect='polarity', ch=0, on=True) == (400, 'Input channels have no polarity link')
+
+
 def test_links_travel_with_the_preset(url):
     exported = json.loads(call(url, '/preset.param')[1])
     assert exported['v'] == 5
     assert exported['links']['out'][0] == {'name': 'Woofers', 'mute': [0, 1, 2, 3], 'filters': [0, 1],
-                                           'gain': [0, 1], 'delay': []}
+                                           'gain': [0, 1], 'delay': [], 'polarity': []}
     call(url, '/preset', {'pre': 3})
     assert state(url)['links']['out']['links'] == []
     assert call(url, '/matrix/import?preset=3', json.dumps(exported))[0] == 200

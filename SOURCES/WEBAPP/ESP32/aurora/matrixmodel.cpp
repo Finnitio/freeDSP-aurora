@@ -54,7 +54,7 @@ static const uint32_t kPortAnalog = 0, kPortUsb = 1, kPortExp = 2, kPortSpdif = 
 
 //==============================================================================
 /*! The Link aspects by MatrixLinkAspect: JSON key, Channel noun for messages, and the sides
- *  that offer them. Polarity is not offered yet. */
+ *  that offer them. */
 struct LinkAspectInfo
 {
   const char* key;
@@ -65,7 +65,7 @@ static const LinkAspectInfo kLinkAspects[MATRIX_ASPECT_COUNT] = {
   { "filters", true, true },
   { "gain", true, true },
   { "delay", false, true },
-  { "polarity", false, false },
+  { "polarity", false, true },
 };
 
 static int aspectFromKey( const char* key )
