@@ -14,7 +14,7 @@
  *  injected MatrixPort, so the model is tested on the host with a fake port.
  */
 
-enum MatrixChannelKind { MATRIX_BUS, MATRIX_OUT };
+enum MatrixChannelKind { MATRIX_BUS, MATRIX_OUT, MATRIX_CHANNEL_KINDS };
 
 /*! The Channel kind a request names: "bus" or "out" (case-sensitive). false for anything else
  *  and for NULL. */
@@ -370,8 +370,12 @@ private:
   MatrixPort& port_;
   int nbus_, nout_, nbiquad_;
   int nbusGain_;  // Input channels with Source, gain and mute; the rest are filter-only
-  /*! True if the Channel has a gain block (and so mute and, on Inputs, a Source). */
-  bool hasGain( MatrixChannelKind kind, int idx ) const { return kind == MATRIX_OUT || idx < nbusGain_; }
+  /*! filterOnly() for a Channel of either side: an Output channel never is. */
+  bool filterOnly( MatrixChannelKind kind, int idx ) const { return kind == MATRIX_BUS && filterOnly( idx ); }
+  /*! The Channels of a side and their count. */
+  int channelCount( MatrixChannelKind kind ) const { return kind == MATRIX_BUS ? nbus_ : nout_; }
+  Channel* channels( MatrixChannelKind kind ) { return kind == MATRIX_BUS ? bus_ : out_; }
+  const Channel* channels( MatrixChannelKind kind ) const { return kind == MATRIX_BUS ? bus_ : out_; }
   /*! The Input channel a filter-only Input channel follows (ADR 0007), -1 for one with a gain block. */
   int followed( int bus ) const { return bus < nbusGain_ || nbusGain_ == 0 ? -1 : ( bus - nbusGain_ ) % nbusGain_; }
   /*! Inputs of the Outputs' route mux, in mux order: Input 1, Input 2, Input 1+2, then the
@@ -382,7 +386,7 @@ private:
   int maxDelay_;  // samples: the plugin's maxdly, at most MATRIX_MAX_DELAY_SAMPLES
   Channel bus_[MATRIX_MAX_BUS];
   Channel out_[MATRIX_MAX_OUT];
-  LinkList links_[2];  // by MatrixChannelKind
+  LinkList links_[MATRIX_CHANNEL_KINDS];  // by MatrixChannelKind
   uint32_t spdif_;  // left code of the SPDIF out pair
   MatrixAddOn addOn_;
   std::string name_;  // Preset name, "" = none
@@ -399,7 +403,7 @@ private:
     std::string name;
     Channel bus[MATRIX_MAX_BUS];
     Channel out[MATRIX_MAX_OUT];
-    LinkList links[2];
+    LinkList links[MATRIX_CHANNEL_KINDS];  // by MatrixChannelKind
     bool dirty;
     uint32_t lastChange;
   } undo_;
@@ -410,7 +414,7 @@ public:
   {
     Channel bus[MATRIX_MAX_BUS];
     Channel out[MATRIX_MAX_OUT];
-    LinkList links[2];
+    LinkList links[MATRIX_CHANNEL_KINDS];  // by MatrixChannelKind
     uint32_t spdif;
     MatrixAddOn addOn;  // the file's optional "addon"; not set: keep the current config
     std::string name;   // the file's optional Preset "name"; "" if it has none

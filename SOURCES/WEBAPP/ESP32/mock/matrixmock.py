@@ -461,7 +461,7 @@ class Matrix:
             if len(p) != 2:
                 raise EditError('add takes only side and op')
             if len(links) >= MAX_LINKS:
-                raise EditError('a side has at most 4 Links')
+                raise EditError('a side has at most %d Links' % MAX_LINKS)
             taken = [l['name'] for l in links]
             name = next((noun + ' ' + c for c in 'ABCD' if noun + ' ' + c not in taken), noun + ' ' + 'ABCD'[len(links)])
             links.append({'name': name, 'members': {}})
