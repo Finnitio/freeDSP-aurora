@@ -413,7 +413,7 @@ MatrixEditResult matrixImportFilterFile( const char* ch, int idx, int preset, co
   // The costly check needs no lock (it reads only the model's fixed limits): the worker and
   // loop() go on meanwhile.
   FilterFileRow row;
-  if( parseFilterFileFor( *model, ch, text, len, row, errors ) != MATRIX_EDIT_OK )
+  if( parseFilterFileFor( *model, ch, idx, text, len, row, errors ) != MATRIX_EDIT_OK )
     return { MATRIX_EDIT_BAD_REQUEST, errors.empty() ? "" : errors[0] };
   const MatrixEditResult result = editAndPost( [&]() { return applyFilterFile( *model, ch, idx, preset, row, millis() ); },
                                                [&]() { state = model->stateJson(); } );

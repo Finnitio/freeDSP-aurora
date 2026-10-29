@@ -11,10 +11,11 @@
 /*! A Filter file and one Channel of the matrix model: the import, in two steps so that the
  *  costly check runs outside the model lock, and the export. */
 
-/*! Step 1: parses and verifies text against the Channel's limits (ch "bus" or "out": no delay or
- *  polarity on a Bus, the Biquad budget, the Plugin's delay limit). Needs no lock: it reads only
+/*! Step 1: parses and verifies text against the limits of Channel ch ("bus" or "out") idx: no
+ *  delay or polarity on a Bus, gain 0 dB only on a filter-only Input channel, the Biquad budget,
+ *  the Plugin's delay limit. Needs no lock: it reads only
  *  limits fixed at construction. MATRIX_EDIT_OK, or MATRIX_EDIT_BAD_REQUEST with the errors. */
-MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, const char* text, size_t len,
+MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, int idx, const char* text, size_t len,
                                      FilterFileRow& row, std::vector<std::string>& errors );
 
 /*! Step 2: replaces the Channel's Filter row with row as one patch made against Preset `preset`,

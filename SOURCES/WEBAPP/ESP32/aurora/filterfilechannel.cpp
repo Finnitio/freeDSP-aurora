@@ -4,7 +4,7 @@
 
 #include "filterfilechannel.h"
 
-MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, const char* text, size_t len,
+MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, int idx, const char* text, size_t len,
                                      FilterFileRow& row, std::vector<std::string>& errors )
 {
   MatrixChannelKind kind;
@@ -13,7 +13,8 @@ MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, c
     errors.assign( 1, "unknown channel kind" );
     return MATRIX_EDIT_BAD_REQUEST;
   }
-  FilterFileLimits limits = { kind == MATRIX_BUS, model.biquads(), model.maxDelay() };
+  const bool bus = ( kind == MATRIX_BUS );
+  FilterFileLimits limits = { bus, model.biquads(), model.maxDelay(), bus && model.filterOnly( idx ) };
   errors = parseFilterFile( text, len, limits, row );
   return errors.empty() ? MATRIX_EDIT_OK : MATRIX_EDIT_BAD_REQUEST;
 }
@@ -30,7 +31,7 @@ MatrixEditResult applyFilterFile( MatrixModel& model, const char* ch, int idx, i
   patch["ch"] = channelKindName( kind );
   patch["idx"] = idx;
   patch["preset"] = preset;
-  if( doc.capacity() == 0 || !filterFilePatch( row, bus, patch ) )
+  if( doc.capacity() == 0 || !filterFilePatch( row, bus, bus && model.filterOnly( idx ), patch ) )
     return { MATRIX_EDIT_BAD_REQUEST, "out of memory" };
   return model.apply( patch, nowMs );
 }

@@ -165,6 +165,8 @@ public:
   /*! A Channel's Biquad budget and the Output delay limit in samples; fixed at construction. */
   int biquads( void ) const { return nbiquad_; }
   int maxDelay( void ) const { return maxDelay_; }
+  /*! True for a filter-only Input channel (no Source, mute or gain, ADR 0007); fixed at construction. */
+  bool filterOnly( int bus ) const { return bus >= nbusGain_ && bus < nbus_; }
 
   /*! Reverts the last accepted apply() (model only, not the DSP writes), e.g. when
    *  the writes could not be queued. A second call does nothing. */

@@ -68,7 +68,8 @@ is rejected. After that come, in any order:
 | a filter block | see below | |
 
 The `name`, `gain`, `delay` and `polarity` lines may each appear at most once. On an Input channel,
-`delay` and `polarity` are errors.
+`delay` and `polarity` are errors. Input 3 and 4 have no gain block: on them, a `gain` other than
+0 dB is an error.
 
 ## Filter blocks
 

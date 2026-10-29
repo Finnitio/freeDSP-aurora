@@ -422,6 +422,8 @@ bool Parser::channelLine( int n, const std::string& key, const std::vector<Tok>&
   {
     if( !( toks.size() == 3 && is( toks[2], "db" ) && number( toks[1], v ) ) )
       err( n, "gain is written \"gain <number> dB\"" );
+    else if( lim_.noGain && v != 0 )
+      err( n, "this Input channel has no gain (only 0 dB)" );
     else if( !( v >= kChannelGainMin && v <= kChannelGainMax ) )
       err( n, format( "gain %.6g dB outside %g to %g dB", v, kChannelGainMin, kChannelGainMax ) );
     else
@@ -754,12 +756,15 @@ size_t filterFilePatchCapacity( const FilterFileRow& row )
   return JSON_OBJECT_SIZE( 12 ) + JSON_ARRAY_SIZE( row.blocks.size() ) + row.blocks.size() * JSON_OBJECT_SIZE( kSlotFields );
 }
 
-bool filterFilePatch( const FilterFileRow& row, bool bus, JsonObject patch )
+bool filterFilePatch( const FilterFileRow& row, bool bus, bool noGain, JsonObject patch )
 {
   if( row.hasName )
     patch["name"] = row.name.c_str();  // by reference: row outlives the patch
-  patch["gain"] = row.gain;
-  patch["gainBypass"] = false;
+  if( !noGain )
+  {
+    patch["gain"] = row.gain;
+    patch["gainBypass"] = false;
+  }
   if( !bus )
   {
     patch["polarity"] = row.inverted;
