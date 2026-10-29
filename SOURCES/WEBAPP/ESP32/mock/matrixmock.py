@@ -4,7 +4,7 @@
 Serves the page straight from aurora/matrixpage.h (re-read on every load, so an edit shows on a
 browser reload) and dark.css from SOURCES/WEBAPP/css, and answers the routes the page calls with
 an in-memory matrix model. Patches follow the rules of matrixmodel.cpp (ranges, Biquad budget,
-Link groups, the Preset check); Filter files are parsed, exported and plotted with the reference
+Links, the Preset check); Filter files are parsed, exported and plotted with the reference
 implementation SOURCES/filterfile/aurorafilter.py. Python standard library only.
 
 Not covered: the DSP itself, the firmware's float rounding, its timing and heap. Preset files are
@@ -40,7 +40,9 @@ Q = (0.1, 20.0)
 SLOT_GAIN = (-24.0, 24.0)
 SLOPE = (0.1, 1.0)
 MAX_DELAY = 1920
-OUT_LINKS = 4
+MAX_LINKS = 4  # per side (MATRIX_MAX_LINKS)
+LINK_ASPECTS = {'bus': ('mute', 'filters', 'gain'), 'out': ('mute', 'filters', 'gain', 'delay')}
+PRESET_VERSION = 5  # kPresetVersion
 NUMPRESETS = 4
 TYPES = ['peq', 'hp', 'lp', 'lshelf', 'hshelf', 'phase']
 ROUTES = ['Input 1', 'Input 2', 'Input 1+2', 'Input 3', 'Input 4']  # the route mux of the matrix plugin
@@ -175,10 +177,10 @@ class Matrix:
     def reset(self):
         self.name = ''
         self.spdif = spdif_code(0)
-        self.bus_link = {'mute': False, 'filters': False, 'gain': False}
-        self.out_links = [{'mute': False, 'filters': False, 'gain': False, 'delay': False} for _ in range(OUT_LINKS)]
+        # per side its Links: {'name', 'members': {aspect: [Channel, ...] in tick order}}
+        self.links = {'bus': [], 'out': []}
         ch = {'mute': False, 'gain': 0.0, 'gainBypass': False, 'polarity': False, 'delay': 0, 'delayBypass': False,
-              'link': -1, 'slots': []}
+              'slots': []}
         self.buses = [dict(copy.deepcopy(ch), name='Input %d' % (b + 1), sel=source_code(b) if b < self.nbusgain else 0)
                       for b in range(self.nbus)]
         self.outs = [dict(copy.deepcopy(ch), name='Output %d' % (o + 1), sel=0, mute=True) for o in range(self.nout)]
@@ -198,10 +200,9 @@ class Matrix:
             o = {'name': c['name']}
             if limits:
                 o['after'] = (idx - self.nbusgain) % self.nbusgain
-            o['link'] = self.link_id(c['link'], is_bus)
         else:
             o = {'name': c['name'], 'source' if is_bus else 'route': c['sel'], 'mute': c['mute'], 'gain': c['gain'],
-                 'gainBypass': c['gainBypass'], 'link': self.link_id(c['link'], is_bus)}
+                 'gainBypass': c['gainBypass']}
         if not is_bus:
             o.update(polarity=c['polarity'], delaySamples=c['delay'], delayBypass=c['delayBypass'])
             if limits:
@@ -219,9 +220,33 @@ class Matrix:
             o.update(budget=self.nbiquad, used=used(c), free=self.nbiquad - used(c))
         return o
 
-    @staticmethod
-    def link_id(link, is_bus):
-        return '' if link < 0 else 'bus' if is_bus else 'ABCD'[link]
+    def links_json(self, side):
+        """A side's Links as stateJson sends them: per Link and aspect one cell per Channel."""
+        n = self.nbus if side == 'bus' else self.nout
+        out = []
+        for i, l in enumerate(self.links[side]):
+            cells = {}
+            for a in LINK_ASPECTS[side]:
+                col = []
+                for ch in range(n):
+                    h = self.holder(side, a, ch)
+                    if not self.cell_exists(side, a, ch):
+                        col.append('n/a')
+                    else:
+                        col.append(h == i if h in (None, i) else 'held by ' + self.links[side][h]['name'])
+                cells[a] = col
+            out.append({'name': l['name'], 'cells': cells})
+        return {'max': MAX_LINKS, 'aspects': list(LINK_ASPECTS[side]), 'links': out}
+
+    def cell_exists(self, side, aspect, ch):
+        """A Links cell: Input 3/4 have only Filters."""
+        return aspect in LINK_ASPECTS[side] and (aspect == 'filters' or not self.filter_only(side == 'bus', ch))
+
+    def holder(self, side, aspect, ch):
+        for i, l in enumerate(self.links[side]):
+            if ch in l['members'].get(aspect, []):
+                return i
+        return None
 
     def state(self):
         choices = []
@@ -237,8 +262,7 @@ class Matrix:
             'peq': {'fmin': FREQ[0], 'fmax': FREQ[1], 'qmin': Q[0], 'qmax': Q[1], 'gmin': SLOT_GAIN[0], 'gmax': SLOT_GAIN[1]},
             'slopemin': SLOPE[0], 'slopemax': SLOPE[1], 'types': TYPES, 'choices': choices, 'sources': SOURCES,
             'routes': self.routes(),
-            'links': {'bus': dict(self.bus_link, id='bus', delay=False),
-                      'outs': [dict(l, id='ABCD'[g]) for g, l in enumerate(self.out_links)]},
+            'links': {'bus': self.links_json('bus'), 'out': self.links_json('out')},
             'spdifout': self.spdif,
             'spdifopts': [{'n': spdif_name(n), 'v': spdif_code(n)} for n in range(13 + self.nout // 2)],
             'buses': [self.channel_json(c, True, True) for c in self.buses],
@@ -246,10 +270,12 @@ class Matrix:
         }
 
     def save_preset(self):
-        doc = {'v': 4}
+        doc = {'v': PRESET_VERSION}
         if self.name:
             doc['name'] = self.name
-        doc.update(spdif=self.spdif, links={'bus': dict(self.bus_link), 'outs': copy.deepcopy(self.out_links)},
+        links = {side: [dict(name=l['name'], **{a: list(l['members'].get(a, [])) for a in LINK_ASPECTS[side]})
+                        for l in self.links[side]] for side in ('bus', 'out')}
+        doc.update(spdif=self.spdif, links=links,
                    buses=[self.channel_json(c, True, False) for c in self.buses],
                    outs=[self.channel_json(c, False, False) for c in self.outs])
         return doc
@@ -279,8 +305,8 @@ class Matrix:
             if not is_int(patch['preset']) or patch['preset'] != self.preset:
                 raise EditError('preset changed; refresh the matrix', 409)
             del patch['preset']
-        if 'linkGroup' in patch:
-            return self.apply_link_group(patch)
+        if 'link' in patch and 'ch' not in patch:
+            return self.apply_link(patch)
         kind = patch.get('ch')
         if not isinstance(kind, str):
             raise EditError('missing ch')
@@ -317,7 +343,6 @@ class Matrix:
                 if key in patch:
                     raise EditError('Input %d has no %s' % (idx + 1, key))
         nxt = copy.deepcopy(lst[idx])
-        prev_link = nxt['link']
         changed = set()  # of mute, gain, delay, filters
         for key, v in patch.items():
             if key in ('ch', 'idx'):
@@ -346,6 +371,7 @@ class Matrix:
                     raise EditError('buses have no ' + key)
                 if key == 'polarity':
                     nxt['polarity'] = self.boolean(key, v)
+                    changed.add('polarity')
                 elif key == 'delayBypass':
                     nxt['delayBypass'] = self.boolean(key, v)
                     changed.add('delay')
@@ -373,10 +399,6 @@ class Matrix:
                         raise EditError('slots must hold objects')
                     self.edit_slot(s, nxt, -1)
                 changed.add('filters')
-            elif key == 'link':
-                if not isinstance(v, str):
-                    raise EditError('link must be a string')
-                nxt['link'] = self.link_from_id(v, is_bus)
             elif key == 'source' and is_bus:
                 if not is_int(v) or v not in [s['v'] for s in SOURCES]:
                     raise EditError('no such source')
@@ -388,44 +410,27 @@ class Matrix:
             else:
                 raise EditError('unknown field ' + key)
 
-        # A joining Channel takes the linked aspects from the Link group's first other member;
-        # mute, gain and delay from the first one that has them (Input 3/4 share filters only).
-        if nxt['link'] >= 0 and nxt['link'] != prev_link:
-            linked = self.bus_link if is_bus else self.out_links[nxt['link']]
-            others = [i for i in range(len(lst)) if i != idx and lst[i]['link'] == nxt['link']]
-            with_gain = [i for i in others if not self.filter_only(is_bus, i)]
-            sources = {'filters': others[:1]}
-            for aspect in ('mute', 'gain', 'delay'):
-                sources[aspect] = [] if self.filter_only(is_bus, idx) else with_gain[:1]
-            for aspect in ('mute', 'gain', 'delay', 'filters'):
-                if sources[aspect] and linked.get(aspect) and aspect in changed:
-                    raise EditError('a Channel joining a Link group takes over its linked ' + aspect)
-            for aspect, src in sources.items():
-                if src:
-                    self.copy_linked(linked, lst[src[0]], nxt, (aspect,))
         lst[idx] = nxt
-        if nxt['link'] >= 0:
-            linked = self.bus_link if is_bus else self.out_links[nxt['link']]
-            for i, other in enumerate(lst):
-                if i != idx and other['link'] == nxt['link']:
-                    self.copy_linked(linked, nxt, other, self.shared(is_bus, idx, i, changed))
-
-    def shared(self, is_bus, i, j, aspects):
-        """The aspects two Channels can share: filters only if either is filter-only."""
-        if self.filter_only(is_bus, i) or self.filter_only(is_bus, j):
-            return [a for a in aspects if a == 'filters']
-        return aspects
+        # Linked editing: each changed aspect goes to the other members of the column holding it.
+        for aspect in changed:
+            h = self.holder(kind, aspect, idx)
+            if h is not None:
+                for m in self.links[kind][h]['members'][aspect]:
+                    if m != idx:
+                        self.copy_aspect(aspect, nxt, lst[m])
 
     @staticmethod
-    def copy_linked(linked, src, dst, aspects):
-        if linked.get('mute') and 'mute' in aspects:
+    def copy_aspect(aspect, src, dst):
+        if aspect == 'mute':
             dst['mute'] = src['mute']
-        if linked.get('gain') and 'gain' in aspects:
+        elif aspect == 'gain':
             dst['gain'], dst['gainBypass'] = src['gain'], src['gainBypass']
-        if linked.get('delay') and 'delay' in aspects:
+        elif aspect == 'delay':
             dst['delay'], dst['delayBypass'] = src['delay'], src['delayBypass']
-        if linked.get('filters') and 'filters' in aspects:
+        elif aspect == 'filters':
             dst['slots'] = copy.deepcopy(src['slots'])
+        elif aspect == 'polarity':
+            dst['polarity'] = src['polarity']
 
     @staticmethod
     def boolean(key, v):
@@ -433,53 +438,80 @@ class Matrix:
             raise EditError(key + ' must be true or false')
         return v
 
-    @staticmethod
-    def link_from_id(v, is_bus):
-        if v == '':
-            return -1
-        if is_bus and v == 'bus':
-            return 0
-        if not is_bus and len(v) == 1 and 'A' <= v <= 'ABCD'[OUT_LINKS - 1]:
-            return ord(v) - ord('A')
-        raise EditError("Link group outside the Channel's scope")
-
-    def apply_link_group(self, patch):
-        gid = patch['linkGroup']
-        if gid == 'bus':
-            is_bus, g, nxt = True, 0, dict(self.bus_link)
-        elif isinstance(gid, str) and len(gid) == 1 and 'A' <= gid <= 'ABCD'[OUT_LINKS - 1]:
-            is_bus, g, nxt = False, ord(gid) - ord('A'), dict(self.out_links[ord(gid) - ord('A')])
-        else:
-            raise EditError('no such Link group')
-        old = dict(nxt)
-        touched = False
-        for key, v in patch.items():
-            if key == 'linkGroup':
-                continue
-            if key not in ('mute', 'filters', 'gain', 'delay'):
-                raise EditError('unknown field ' + key)
-            v = self.boolean(key, v)
-            if is_bus and v and key == 'delay':
-                raise EditError('Input channels have no delay link')
-            if not is_bus or key != 'delay':
-                nxt[key] = v
-            touched = True
-        if not touched:
-            raise EditError('missing linked aspect')
-        if is_bus:
-            self.bus_link = nxt
-        else:
-            self.out_links[g] = nxt
-        # When an aspect becomes linked, the first member supplies its value; mute, gain and
-        # delay the first member that has them.
-        lst = self.buses if is_bus else self.outs
-        members = [i for i in range(len(lst)) if lst[i]['link'] == g]
-        with_gain = [i for i in members if not self.filter_only(is_bus, i)]
-        newly = [a for a in ('mute', 'gain', 'delay', 'filters') if nxt.get(a) and not old.get(a)]
-        for i in members[1:]:
-            self.copy_linked(nxt, lst[members[0]], lst[i], [a for a in newly if a == 'filters'])
-        for i in with_gain[1:]:
-            self.copy_linked(nxt, lst[with_gain[0]], lst[i], [a for a in newly if a != 'filters'])
+    def apply_link(self, patch):
+        """{"link":{"side", "op":"add"|"del", "i", "name", "aspect", "ch", "on"}} (MatrixModel::applyLink)."""
+        for k in patch:
+            if k != 'link':
+                raise EditError('unknown field ' + k)
+        p = patch['link']
+        if not isinstance(p, dict):
+            raise EditError('link must be an object')
+        for k in p:
+            if k not in ('side', 'op', 'i', 'name', 'aspect', 'ch', 'on'):
+                raise EditError('unknown field ' + k)
+        side = p.get('side')
+        if side not in ('bus', 'out'):
+            raise EditError('side must be bus or out')
+        links = self.links[side]
+        noun = 'Input' if side == 'bus' else 'Output'
+        op = p.get('op')
+        if 'op' in p and op not in ('add', 'del'):
+            raise EditError('op must be add or del')
+        if op == 'add':
+            if len(p) != 2:
+                raise EditError('add takes only side and op')
+            if len(links) >= MAX_LINKS:
+                raise EditError('a side has at most 4 Links')
+            taken = [l['name'] for l in links]
+            name = next((noun + ' ' + c for c in 'ABCD' if noun + ' ' + c not in taken), noun + ' ' + 'ABCD'[len(links)])
+            links.append({'name': name, 'members': {}})
+            return
+        i = p.get('i')
+        if not is_int(i) or not 0 <= i < len(links):
+            raise EditError('no such Link')
+        if op == 'del':
+            if len(p) != 3:
+                raise EditError('del takes only side, i and op')
+            del links[i]
+            return
+        if 'name' in p:
+            if len(p) != 3:
+                raise EditError('a rename takes only side, i and name')
+            if not isinstance(p['name'], str):
+                raise EditError('name must be a string')
+            if not p['name']:
+                raise EditError('a Link needs a name')
+            if not name_ok(p['name']):
+                raise EditError('name too long')
+            links[i]['name'] = p['name']
+            return
+        if 'aspect' not in p:
+            raise EditError('missing op, name or aspect')
+        aspect = p['aspect']
+        if aspect not in ('mute', 'filters', 'gain', 'delay', 'polarity'):
+            raise EditError('no such aspect')
+        if aspect not in LINK_ASPECTS[side]:
+            raise EditError(noun + ' channels have no ' + aspect + ' link')
+        lst = self.buses if side == 'bus' else self.outs
+        ch = p.get('ch')
+        if not is_int(ch) or not 0 <= ch < len(lst):
+            raise EditError('no such channel')
+        on = self.boolean('on', p.get('on'))
+        if not self.cell_exists(side, aspect, ch):
+            raise EditError('%s has no %s' % (lst[ch]['name'], aspect))
+        column = links[i]['members'].setdefault(aspect, [])
+        h = self.holder(side, aspect, ch)
+        if not on:
+            if ch in column:
+                column.remove(ch)
+            return
+        if h == i:
+            return
+        if h is not None:
+            raise EditError('%s is in %s for %s' % (lst[ch]['name'], links[h]['name'], aspect))
+        column.append(ch)
+        if len(column) > 1:  # the new member takes over the reference's values
+            self.copy_aspect(aspect, lst[column[0]], lst[ch])
 
     def apply_slot(self, op, c):
         name = op.get('op')
@@ -594,6 +626,9 @@ class Matrix:
         """Replaces the matrix by a Preset file (savePreset() format); lenient, raises EditError on a bad one."""
         if not isinstance(doc, dict) or not isinstance(doc.get('buses'), list) or not isinstance(doc.get('outs'), list):
             raise EditError('bad preset file')
+        if doc.get('v') != PRESET_VERSION:
+            raise EditError('preset version too old' if is_int(doc.get('v')) and 1 <= doc['v'] < PRESET_VERSION
+                            else 'unknown preset version')
         before = copy.deepcopy(self.__dict__)
         try:
             self.reset()
@@ -607,19 +642,19 @@ class Matrix:
                 for i, o in enumerate(c[:len(lst)]):
                     if not isinstance(o, dict):
                         raise EditError('bad channel')
-                    patch = {k: v for k, v in o.items() if k not in ('delaySamples', 'link')}
+                    patch = {k: v for k, v in o.items() if k != 'delaySamples'}
                     if kind == 'out' and 'delaySamples' in o:
                         if not is_int(o['delaySamples']):
                             raise EditError('bad delay')
                         patch['delayUs'] = o['delaySamples'] * 1e6 / FS
                     patch.update(ch=kind, idx=i)
                     self.apply(patch)
-                    lst[i]['link'] = self.link_from_id(o.get('link', ''), kind == 'bus')
-            if isinstance(links.get('bus'), dict):
-                self.bus_link.update({k: bool(links['bus'].get(k)) for k in self.bus_link})
-            for g, l in enumerate(links.get('outs', [])[:OUT_LINKS]):
-                if isinstance(l, dict):
-                    self.out_links[g].update({k: bool(l.get(k)) for k in self.out_links[g]})
+            for side in ('bus', 'out'):
+                for l in links.get(side, [])[:MAX_LINKS]:
+                    if not isinstance(l, dict) or not isinstance(l.get('name'), str) or not l['name']:
+                        raise EditError('bad links')
+                    self.links[side].append({'name': l['name'], 'members': {
+                        a: [m for m in l.get(a, []) if is_int(m)] for a in LINK_ASPECTS[side]}})
         except EditError as e:
             self.__dict__.update(before)
             raise EditError(e.reason)
@@ -652,6 +687,15 @@ def demo(m):
     if m.nout >= 3:
         m.apply({'ch': 'out', 'idx': 2, 'gain': -2.0,
                  'slots': [{'type': 'hp', 'design': 'lr', 'order': 4, 'freq': 2500}]})
+    if m.nout >= 4:  # Links: each pair shares filters and gain, all four share mute
+        for i, (name, pair) in enumerate([('Woofers', (0, 1)), ('Tweeters', (2, 3))]):
+            m.apply({'link': {'side': 'out', 'op': 'add'}})
+            m.apply({'link': {'side': 'out', 'i': i, 'name': name}})
+            for aspect in ('filters', 'gain'):
+                for ch in pair:
+                    m.apply({'link': {'side': 'out', 'i': i, 'aspect': aspect, 'ch': ch, 'on': True}})
+        for ch in range(4):
+            m.apply({'link': {'side': 'out', 'i': 0, 'aspect': 'mute', 'ch': ch, 'on': True}})
     m.switch_preset(1)
     m.load_preset(m.files[0])
     m.apply({'ch': 'preset', 'name': 'Bass boost'})

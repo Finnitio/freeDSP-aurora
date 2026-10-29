@@ -54,7 +54,7 @@ MatrixEditResult matrixApply( JsonObject patch, std::string& state );
 MatrixEditResult matrixImport( char* json, int preset );
 
 /*! Filter file import (docs/filter-file.md) into Channel ch ("bus" or "out") idx, made against
- *  Preset `preset`: replaces its Filter row like one live edit (Link group, Autosave, conflict).
+ *  Preset `preset`: replaces its Filter row like one live edit (Links, Autosave, conflict).
  *  text (len bytes) is checked outside the model lock. errors receives the file's errors (up to
  *  20), or the reason of a rejected edit; on success state is the new state. Safe in a web handler. */
 MatrixEditResult matrixImportFilterFile( const char* ch, int idx, int preset, const char* text, size_t len,
