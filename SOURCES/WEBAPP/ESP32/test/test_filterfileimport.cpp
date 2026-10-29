@@ -40,7 +40,7 @@ static Import import(MatrixModel& m, const char* ch, int idx, const std::string&
 {
   FilterFileRow row;
   Import r;
-  r.status = parseFilterFileFor(m, ch, text.data(), text.size(), row, r.errors);
+  r.status = parseFilterFileFor(m, ch, idx, text.data(), text.size(), row, r.errors);
   if (r.status != MATRIX_EDIT_OK)
     return r;
   const MatrixEditResult edit = applyFilterFile(m, ch, idx, preset, row, 1000);
@@ -205,6 +205,34 @@ static void aPresetConflictRejectsTheImport()
   assert(import(m, "out", 0, std::string(kHead) + kPeq, 1).status == MATRIX_EDIT_OK);
 }
 
+// Input 3/4 have no gain block (ADR 0007): a file with gain other than 0 dB is rejected as a
+// whole, a file of Slots (and a name, and gain 0 dB as an export writes it) is imported.
+static void aFilterOnlyInputChannelTakesOnlySlots()
+{
+  CountingPort port;
+  MatrixModel m(port, 4, 8, 10, 1920, 2);
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":2,\"slot\":{\"op\":\"add\",\"type\":\"peq\",\"freq\":50}}").empty());
+  m.markSaved();
+  const std::string before = m.stateJson();
+  port.writes = 0;
+
+  Import r = import(m, "bus", 2, std::string(kHead) + "name Mains\ngain -3 dB\n" + kPeq + kPeq);
+  assert(r.status == MATRIX_EDIT_BAD_REQUEST);
+  assert(r.errors.size() == 1 && r.errors[0] == "line 4: this Input channel has no gain (only 0 dB)");
+  assert(m.stateJson() == before && port.writes == 0 && !m.dirty());
+
+  r = import(m, "bus", 3, std::string(kHead) + "name Mains\n" + kPeq + kPeq);
+  assert(r.status == MATRIX_EDIT_OK && r.errors.empty());
+  JsonObject b = stateOf(m)["buses"][3];
+  assert(std::string(b["name"].as<const char*>()) == "Mains" && b["slots"].size() == 2);
+  assert(import(m, "bus", 2, std::string(kHead) + "gain 0 dB\n" + kPeq).status == MATRIX_EDIT_OK);
+  assert(stateOf(m)["buses"][2]["slots"].size() == 1);
+
+  // Input 1/2 keep their gain
+  assert(import(m, "bus", 1, std::string(kHead) + "gain -3 dB\n").status == MATRIX_EDIT_OK);
+  assert(stateOf(m)["buses"][1]["gain"] == -3);
+}
+
 int main()
 {
   theExampleReplacesAnOutputsFilterRow();
@@ -214,6 +242,7 @@ int main()
   unknownChannelsAreBadRequests();
   theLinkTakesTheLinkedAspects();
   aPresetConflictRejectsTheImport();
+  aFilterOnlyInputChannelTakesOnlySlots();
   printf("all tests passed\n");
   return 0;
 }

@@ -45,7 +45,7 @@ LINK_ASPECTS = {'bus': ('mute', 'filters', 'gain'), 'out': ('mute', 'filters', '
 PRESET_VERSION = 5  # kPresetVersion
 NUMPRESETS = 4
 TYPES = ['peq', 'hp', 'lp', 'lshelf', 'hshelf', 'phase']
-ROUTES = ['Input 1', 'Input 2', 'Input 1+2']
+ROUTES = ['Input 1', 'Input 2', 'Input 1+2', 'Input 3', 'Input 4']  # the route mux of the matrix plugin
 MAX_ORDER = 8
 PORT_ANALOG, PORT_USB, PORT_EXP, PORT_SPDIF, PORT_OUT = 0, 1, 2, 4, 5
 
@@ -187,6 +187,10 @@ class Matrix:
 
     # -- JSON as the firmware sends it
 
+    def routes(self):
+        """The Outputs' route mux like the firmware's: Input 1, Input 2, Input 1+2, then Input 3, 4."""
+        return ROUTES[:self.nbus + 1 if self.nbus >= 2 else self.nbus]
+
     def filter_only(self, is_bus, idx):
         return is_bus and idx >= self.nbusgain
 
@@ -257,7 +261,7 @@ class Matrix:
             'nbiquad': self.nbiquad, 'gainmin': GAIN[0], 'gainmax': GAIN[1], 'delaymax': self.maxdly,
             'peq': {'fmin': FREQ[0], 'fmax': FREQ[1], 'qmin': Q[0], 'qmax': Q[1], 'gmin': SLOT_GAIN[0], 'gmax': SLOT_GAIN[1]},
             'slopemin': SLOPE[0], 'slopemax': SLOPE[1], 'types': TYPES, 'choices': choices, 'sources': SOURCES,
-            'routes': ROUTES,
+            'routes': self.routes(),
             'links': {'bus': self.links_json('bus'), 'out': self.links_json('out')},
             'spdifout': self.spdif,
             'spdifopts': [{'n': spdif_name(n), 'v': spdif_code(n)} for n in range(13 + self.nout // 2)],
@@ -400,7 +404,7 @@ class Matrix:
                     raise EditError('no such source')
                 nxt['sel'] = v
             elif key == 'route' and not is_bus:
-                if not is_int(v) or not 0 <= v < len(ROUTES):
+                if not is_int(v) or not 0 <= v < len(self.routes()):
                     raise EditError('no such route')
                 nxt['sel'] = v
             else:

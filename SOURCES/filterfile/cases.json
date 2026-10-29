@@ -47,6 +47,8 @@
   {"errors": ["line 3: name contains control characters"], "name": "name_with_control_character", "text": "aurora-filter 1\nfs 48000\nname a\tb\n"},
   {"errors": ["line 3: f is not a number", "line 3: gain is not a number", "line 3: PEQ needs 1 coefficient line, found 0", "line 4: unknown line \"nan\""], "name": "nan_and_inf_are_not_numbers", "text": "aurora-filter 1\nfs 48000\nPEQ f=nan gain=inf Q=1\n  nan 0 0 0 0\n"},
   {"errors": ["line 3: delay -0.01 ms outside 0 to 40 ms"], "name": "negative_delay", "text": "aurora-filter 1\nfs 48000\ndelay -0.01 ms\n"},
+  {"bus": true, "errors": ["line 3: this Input channel has no gain (only 0 dB)"], "name": "no_gain_block", "no_gain": true, "text": "aurora-filter 1\nfs 48000\ngain -3 dB\n"},
+  {"bus": true, "name": "no_gain_block_0_db", "no_gain": true, "result": {"blocks": [], "delay": 0, "gain": -0.0, "name": null, "polarity": "normal"}, "text": "aurora-filter 1\nfs 48000\ngain -0 dB\n"},
   {"errors": ["line 1: the file must start with \"aurora-filter 1\""], "name": "no_header", "text": "fs 48000\n"},
   {"errors": ["file is not UTF-8"], "hex": "fffe", "name": "not_utf8"},
   {"max_delay_samples": 1920, "name": "number_forms", "result": {"blocks": [], "delay": 24, "gain": -3.0, "name": null, "polarity": "normal"}, "text": "aurora-filter 1\nfs 48000\ngain -3E0 db\ndelay .5 MS\npolarity NORMAL\n"},

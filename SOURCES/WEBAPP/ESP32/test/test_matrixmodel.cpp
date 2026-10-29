@@ -2718,6 +2718,138 @@ static void inputLinksCopyAndPropagateLikeOutputLinks()
   assert(std::string(linkOf(st, "bus", 0)["name"].as<const char*>()) == "Input B");
 }
 
+// The route mux of the matrix plugin: Input 1, Input 2, Input 1+2, Input 3, Input 4.
+static void outputsRouteFromInput3And4()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  DynamicJsonDocument st = stateOf(m);
+  const char* labels[] = { "Input 1", "Input 2", "Input 1+2", "Input 3", "Input 4" };
+  assert(st["routes"].size() == 5);
+  for (int r = 0; r < 5; r++)
+    assert(std::string(st["routes"][r].as<const char*>()) == labels[r]);
+
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"route\":3}").empty());
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"route\":4}").empty());
+  assert(port.w.size() == 2 && port.w[0].type == 'r' && port.w[0].val == 3);
+  assert(port.w[1].type == 'r' && port.w[1].idx == 1 && port.w[1].val == 4);
+  st = stateOf(m);
+  assert(st["outs"][0]["route"] == 3 && st["outs"][1]["route"] == 4);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"route\":5}") == "no such route");
+  assert(stateOf(m)["outs"][0]["route"] == 3);
+}
+
+// A route switch to Input 3/4 ramps the Output like any route switch.
+static void routeSwitchToInput3RampsTheOutput()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":2,\"mute\":false,\"gain\":-6}").empty());
+  port.w.clear();
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":2,\"route\":3}").empty());
+  assert(port.w.size() == 4);
+  assert(port.w[0].type == 'g' && port.w[0].kind == MATRIX_OUT && port.w[0].idx == 2 && port.w[0].val == 0.0);
+  assert(port.w[1].type == 'w' && port.w[1].val >= MATRIX_RAMP_MS);
+  assert(port.w[2].type == 'r' && port.w[2].idx == 2 && port.w[2].val == 3);
+  assert(port.w[3].type == 'g' && port.w[3].idx == 2 && near(port.w[3].val, std::pow(10.0, -6.0 / 20)));
+}
+
+// Input 3/4 have no gain block: a filter edit on them ramps the audible Outputs routed from
+// them instead, and leaves the Outputs routed from Input 1, 2 or 1+2 alone (they don't get
+// Input 3/4's filters).
+static void filterOnlyInputFilterEditRampsTheOutputsRoutedFromIt()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"mute\":false,\"route\":3}").empty());  // from Input 3
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"mute\":false,\"route\":3,\"gain\":-6}").empty());
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":2,\"route\":3}").empty());  // muted
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":3,\"mute\":false,\"route\":4}").empty());  // from Input 4
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":4,\"mute\":false,\"route\":0}").empty());  // from Input 1
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":5,\"mute\":false,\"route\":2}").empty());  // from Input 1+2
+  port.w.clear(); port.events.clear(); port.bq.clear();
+
+  assert(addSlot(m, "\"type\":\"peq\",\"freq\":100,\"gain\":3", "bus", 2).empty());
+  // Outputs 1 and 2 down, wait, Input 3's biquad, Outputs 1 and 2 up
+  assert(port.events.size() == 6);
+  assert(port.events[0].type == 'g' && port.events[0].kind == MATRIX_OUT && port.events[0].idx == 0 && port.events[0].val == 0.0);
+  assert(port.events[1].type == 'g' && port.events[1].kind == MATRIX_OUT && port.events[1].idx == 1 && port.events[1].val == 0.0);
+  assert(port.events[2].type == 'w' && port.events[2].val >= MATRIX_RAMP_MS);
+  assert(port.events[3].type == 'b' && port.events[3].kind == MATRIX_BUS && port.events[3].idx == 2);
+  assert(port.events[4].type == 'g' && port.events[4].idx == 0 && near(port.events[4].val, 1.0));
+  assert(port.events[5].type == 'g' && port.events[5].idx == 1 && near(port.events[5].val, std::pow(10.0, -6.0 / 20)));
+
+  // Input 4 ramps Output 4 only
+  port.events.clear();
+  assert(addSlot(m, "\"type\":\"peq\",\"freq\":100,\"gain\":3", "bus", 3).empty());
+  assert(port.events.size() == 4);
+  assert(port.events[0].type == 'g' && port.events[0].kind == MATRIX_OUT && port.events[0].idx == 3 && port.events[0].val == 0.0);
+  assert(port.events[2].type == 'b' && port.events[2].idx == 3);
+  assert(port.events[3].type == 'g' && port.events[3].idx == 3 && near(port.events[3].val, 1.0));
+}
+
+// A Preset load with a filter difference on Input 3 puts the audible Outputs routed from
+// Input 3 in the ramp set.
+static void presetLoadRampsTheOutputsRoutedFromAFilterOnlyInput()
+{
+  FakePort port;
+  MatrixModel a(port, 4, 8, 4, 0, 2);
+  assert(patch(a, "{\"ch\":\"out\",\"idx\":0,\"mute\":false,\"route\":3}").empty());
+  assert(patch(a, "{\"ch\":\"out\",\"idx\":1,\"mute\":false,\"route\":4}").empty());
+  assert(patch(a, "{\"ch\":\"out\",\"idx\":4,\"mute\":false}").empty());  // from Input 1
+  const std::string plain = a.savePreset();
+  assert(addSlot(a, "\"type\":\"peq\",\"freq\":100,\"gain\":3", "bus", 2).empty());
+  const std::string withSlot = a.savePreset();
+
+  FakePort port2;
+  MatrixModel b(port2, 4, 8, 4, 0, 2);
+  assert(b.loadPreset(plain).empty());
+  MatrixRampSet ramp;
+  assert(b.loadPreset(withSlot, &ramp).empty());
+  assert(ramp.size() == 1 && rampHas(ramp, MATRIX_OUT, 0));
+  assert(b.savePreset() == withSlot);
+
+  // a Preset switch takes them into the shared ramp
+  port2.events.clear();
+  assert(b.switchPreset(plain).empty());
+  assert(port2.events.front().type == 'g' && port2.events.front().kind == MATRIX_OUT);
+  assert(port2.events.front().idx == 0 && port2.events.front().val == 0.0);
+  assert(port2.events.back().type == 'g' && port2.events.back().idx == 0 && near(port2.events.back().val, 1.0));
+  for (size_t i = 0; i < port2.events.size(); i++)
+    if (port2.events[i].type == 'g') assert(port2.events[i].kind == MATRIX_OUT && port2.events[i].idx == 0);
+}
+
+// Preset round-trip keeps routes 3/4; route 5 is not one of ours.
+static void routesFromInput3And4RoundTripThroughPresets()
+{
+  FakePort port;
+  MatrixModel a(port, 4, 8, 4, 0, 2);
+  assert(patch(a, "{\"ch\":\"out\",\"idx\":0,\"route\":3}").empty());
+  assert(patch(a, "{\"ch\":\"out\",\"idx\":7,\"route\":4}").empty());
+  const std::string saved = a.savePreset();
+  FakePort port2;
+  MatrixModel b(port2, 4, 8, 4, 0, 2);
+  assert(b.loadPreset(saved).empty());
+  assert(b.savePreset() == saved);
+  DynamicJsonDocument st = stateOf(b);
+  assert(st["outs"][0]["route"] == 3 && st["outs"][7]["route"] == 4);
+  bool r0 = false, r7 = false;
+  for (size_t i = 0; i < port2.w.size(); i++)
+    if (port2.w[i].type == 'r')
+    {
+      r0 = r0 || (port2.w[i].idx == 0 && port2.w[i].val == 3);
+      r7 = r7 || (port2.w[i].idx == 7 && port2.w[i].val == 4);
+    }
+  assert(r0 && r7);
+
+  std::string bad = saved;
+  const size_t at = bad.find("\"route\":4");
+  assert(at != std::string::npos);
+  bad.replace(at, 9, "\"route\":5");
+  assert(b.loadPreset(bad) == "bad route");
+  assert(b.savePreset() == saved);
+}
+
 static void channelKindNamesOnlyBusAndOut()
 {
   MatrixChannelKind kind = MATRIX_OUT;
@@ -2735,6 +2867,11 @@ int main()
 {
   channelKindNamesOnlyBusAndOut();
   channelsAreNamedInputAndOutputChannels();
+  outputsRouteFromInput3And4();
+  routeSwitchToInput3RampsTheOutput();
+  filterOnlyInputFilterEditRampsTheOutputsRoutedFromIt();
+  presetLoadRampsTheOutputsRoutedFromAFilterOnlyInput();
+  routesFromInput3And4RoundTripThroughPresets();
   editResultsDistinguishSuccessBadRequestAndConflict();
   editStatusesMapToDistinctHttpReplies();
   stateCarriesTheActivePreset();

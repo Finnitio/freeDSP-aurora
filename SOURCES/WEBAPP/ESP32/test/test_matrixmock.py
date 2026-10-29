@@ -72,7 +72,7 @@ def test_state_has_what_the_page_reads(url):
 
 def test_names_say_input_and_output_channels(url):
     s = state(url)
-    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2']
+    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2', 'Input 3', 'Input 4']
     assert [b['name'] for b in s['buses']][:2] == ['Input 1', 'Input 2']
     call(url, '/matrix', {'link': {'side': 'bus', 'op': 'add'}})
     status, body = call(url, '/matrix', {'link': {'side': 'bus', 'i': 0, 'aspect': 'delay', 'ch': 0, 'on': True}})
@@ -105,6 +105,23 @@ def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
     assert cells['mute'] == [False, False, 'n/a', 'n/a'] and cells['filters'] == [False] * 4
     assert link(url, side='bus', i=0, aspect='gain', ch=2, on=True) == (400, 'Input 3 has no gain')
     assert link(url, side='bus', i=0, aspect='filters', ch=2, on=True)[0] == 200
+
+
+def test_outputs_route_from_input_3_and_4(url):
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 0, 'route': 3, 'preset': 0})[0] == 200
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'route': 4, 'preset': 0})[0] == 200
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'route': 5}) == (400, 'no such route')
+    s = state(url)
+    assert [s['outs'][0]['route'], s['outs'][1]['route']] == [3, 4]
+    exported = call(url, '/preset.param')[1]
+    call(url, '/preset', {'pre': 3})
+    assert call(url, '/matrix/import?preset=3', exported)[0] == 200
+    s = state(url)
+    assert [s['outs'][0]['route'], s['outs'][1]['route']] == [3, 4]
+
+
+def test_a_two_input_plugin_keeps_three_routes():
+    assert matrixmock.Matrix(nbus=2, nbusgain=2).state()['routes'] == ['Input 1', 'Input 2', 'Input 1+2']
 
 
 def test_patch_is_checked_like_the_firmware(url):
