@@ -809,13 +809,12 @@ std::string MatrixModel::applyLink( JsonObject patch, uint32_t nowMs )
       return "a Link needs a name";
     if( strlen( s ) > MATRIX_NAME_LEN )
       return "name too long";
+    if( links_[side][i].name == s )  // unchanged: nothing to save or take back
+      return "";
     saveUndo();
-    if( links_[side][i].name != s )
-    {
-      links_[side][i].name = s;
-      dirty_ = true;
-      lastChange_ = nowMs;
-    }
+    links_[side][i].name = s;
+    dirty_ = true;
+    lastChange_ = nowMs;
     return "";
   }
   if( !l.containsKey( "aspect" ) )
@@ -837,11 +836,8 @@ std::string MatrixModel::applyLink( JsonObject patch, uint32_t nowMs )
   const int h = holder( next, aspect, ch );
   if( l["on"].as<bool>() )
   {
-    if( h == i )
-    {
-      saveUndo();
+    if( h == i )  // already ticked in this Link: nothing to save or take back
       return "";
-    }
     if( h >= 0 )
       return list[ch].name + " is in " + next[h].name + " for " + kLinkAspects[aspect].key;
     column.push_back( ch );

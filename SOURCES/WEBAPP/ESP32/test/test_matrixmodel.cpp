@@ -1938,6 +1938,24 @@ static void linksRoundTripThroughPresetsAndUndo()
   assert(b.savePreset() == kept);
 }
 
+// A tick of a cell already ticked in the same Link and a rename to the same name change
+// nothing: they succeed, and undo() still takes back the last real change.
+static void unchangedLinkEditsKeepTheUndo()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 4);
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
+  assert(tick(m, 0, "mute", 0).empty());
+  m.markSaved();
+  assert(tick(m, 0, "mute", 0).empty());
+  assert(link(m, "{\"side\":\"out\",\"i\":0,\"name\":\"Output A\"}").empty());
+  assert(!m.dirty());
+  m.undo();
+  DynamicJsonDocument st = stateOf(m);
+  assert(cell(st, 0, "mute", 0) == "off");
+  assert(std::string(linkOf(st, "out", 0)["name"].as<const char*>()) == "Output A");
+}
+
 static void badLinksInAPresetFileAreRejected()
 {
   FakePort port;
@@ -2932,6 +2950,7 @@ int main()
   polarityLinksOutputChannelsOnly();
   linkPatchesAreValidated();
   linksRoundTripThroughPresetsAndUndo();
+  unchangedLinkEditsKeepTheUndo();
   badLinksInAPresetFileAreRejected();
   delayMicrosecondsRoundToSamples();
   delayBoundaryIs40ms();
