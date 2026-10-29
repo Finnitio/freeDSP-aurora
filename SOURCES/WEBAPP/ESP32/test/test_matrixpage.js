@@ -15,6 +15,7 @@ let request;
 const context = {
   console,
   document: {
+    body: { className: "" },
     addEventListener() {},
     getElementById() { return { innerHTML: "", textContent: "" }; },
   },
@@ -34,6 +35,7 @@ vm.runInContext(script[1], context);
 
 const realCoeffs = context.coeffs;
 const realDraw = context.draw;
+const realPlot = context.plot;
 const realAbResult = context.abResult;
 
 async function main() {
@@ -135,6 +137,7 @@ async function main() {
   await exportImportTests();
   await filterFileTests();
   filterFileExportTests();
+  filterLayoutTests();
   await presetUsedTests();
   await presetNameTests();
   await presetTestTests();
@@ -495,6 +498,40 @@ function filterFileExportTests() {
   assert.strictEqual(element("fexport").href, "/matrix/filterfile?ch=bus&idx=0",
     "the link follows the open Channel");
   context.closeF();
+}
+
+// ---- Filter page layout: only the Filter view drops the 640 px page width (body class "wide");
+// the Slots sit in a grid of ~300 px cards. The Matrix page keeps its width after Back.
+function filterLayoutTests() {
+  const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert(/body\{[^}]*max-width:640px/.test(css), "the Matrix page is limited to 640 px");
+  assert(/body\.wide\{[^}]*max-width:none/.test(css), "body.wide lifts the 640 px limit");
+  assert(/body\.wide #slots\{[^}]*grid-template-columns:repeat\(auto-fill,minmax\(min\(300px,100%\),1fr\)\)/.test(css),
+    "the Slots fill ~300 px columns left to right and wrap");
+  context.document.getElementById = element;
+  context.st = sample();
+  context.coeffs = () => {};
+  const draw = context.draw;
+  context.draw = () => {};
+  const body = context.document.body;
+  body.className = "";
+  context.openF("out", 0);
+  assert.strictEqual(body.className, "wide", "the Filter view uses the full width");
+  context.openF("bus", 0);
+  assert.strictEqual(body.className, "wide");
+  // The plot draws at its shown width, so its labels are not stretched on a wide screen.
+  const g = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
+  const cv = { width: 600, height: 200, clientWidth: 1568, getContext: () => g };
+  const plot = context.plot, byId = context.document.getElementById;
+  context.plot = realPlot;
+  context.document.getElementById = (id) => (id == "plot" ? cv : byId(id));
+  context.plot();
+  assert.strictEqual(cv.width, 1568, "the plot canvas follows its shown width");
+  context.plot = plot;
+  context.document.getElementById = byId;
+  context.closeF();
+  assert.strictEqual(body.className, "", "Back restores the 640 px Matrix page");
+  context.draw = draw;
 }
 
 // ---- Autosave is the only save: Export/Import of a Preset file is the only manual save/load.
@@ -1071,7 +1108,32 @@ async function presetNameBytes() {
          "the field cuts the name to 16 bytes while it is typed");
 }
 
+// HP/LP orders are named by slope (6 dB/oct x order), without the biquad count.
+function slopeNames() {
+  const bw = [1, 2, 3, 4, 5, 6, 7, 8].map((o) => context.cname({ t: "hp", d: "bw", o }));
+  assert.deepStrictEqual(bw, ["BW6", "BW12", "BW18", "BW24", "BW30", "BW36", "BW42", "BW48"]);
+  const lr = [2, 4, 8].map((o) => context.cname({ t: "lp", d: "lr", o }));
+  assert.deepStrictEqual(lr, ["LR12", "LR24", "LR48"]);
+  assert.strictEqual(context.cname({ t: "peq", c: 1 }), "PEQ");
+
+  context.st = { choices: [
+    { t: "hp", d: "bw", o: 2, c: 1 },
+    { t: "hp", d: "lr", o: 4, c: 2 },
+    { t: "hp", d: "bw", o: 8, c: 4 },
+    { t: "lp", d: "lr", o: 8, c: 4 },
+  ] };
+  const html = context.orderSel(0, { type: "hp", design: "lr", order: 4, avail: 2 });
+  const options = [...html.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)]
+    .map((m) => ({ text: m[2], disabled: /disabled/.test(m[1]), selected: /selected/.test(m[1]) }));
+  assert.deepStrictEqual(options, [
+    { text: "BW12", disabled: false, selected: false },
+    { text: "LR24", disabled: false, selected: true },
+    { text: "BW48", disabled: true, selected: false },
+  ], "only the HP choices, no (n) suffix, greyed out beyond the free budget");
+}
+
 stats();
+slopeNames();
 main().then(presetNameBytes).catch((error) => {
   console.error(error);
   process.exitCode = 1;
