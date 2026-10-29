@@ -4,6 +4,14 @@
 
 #include "filterfilechannel.h"
 
+/*! The Filter file limits of Channel idx of the given kind. */
+static FilterFileLimits limitsFor( const MatrixModel& model, MatrixChannelKind kind, int idx )
+{
+  const bool bus = ( kind == MATRIX_BUS );
+  FilterFileLimits limits = { bus, model.biquads(), model.maxDelay(), bus && model.filterOnly( idx ) };
+  return limits;
+}
+
 MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, int idx, const char* text, size_t len,
                                      FilterFileRow& row, std::vector<std::string>& errors )
 {
@@ -13,9 +21,7 @@ MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, i
     errors.assign( 1, "unknown channel kind" );
     return MATRIX_EDIT_BAD_REQUEST;
   }
-  const bool bus = ( kind == MATRIX_BUS );
-  FilterFileLimits limits = { bus, model.biquads(), model.maxDelay(), bus && model.filterOnly( idx ) };
-  errors = parseFilterFile( text, len, limits, row );
+  errors = parseFilterFile( text, len, limitsFor( model, kind, idx ), row );
   return errors.empty() ? MATRIX_EDIT_OK : MATRIX_EDIT_BAD_REQUEST;
 }
 
@@ -25,13 +31,12 @@ MatrixEditResult applyFilterFile( MatrixModel& model, const char* ch, int idx, i
   MatrixChannelKind kind;
   if( !parseChannelKind( ch, kind ) )
     return { MATRIX_EDIT_BAD_REQUEST, "unknown channel kind" };
-  const bool bus = ( kind == MATRIX_BUS );
   DynamicJsonDocument doc( filterFilePatchCapacity( row ) );
   JsonObject patch = doc.to<JsonObject>();
   patch["ch"] = channelKindName( kind );
   patch["idx"] = idx;
   patch["preset"] = preset;
-  if( doc.capacity() == 0 || !filterFilePatch( row, bus, bus && model.filterOnly( idx ), patch ) )
+  if( doc.capacity() == 0 || !filterFilePatch( row, limitsFor( model, kind, idx ), patch ) )
     return { MATRIX_EDIT_BAD_REQUEST, "out of memory" };
   return model.apply( patch, nowMs );
 }

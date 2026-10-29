@@ -229,11 +229,12 @@ def parse(text, bus=False, biquads=None, max_delay_samples=MAX_DELAY_SAMPLES, fs
     """Parses and verifies a Filter file.
 
     bus: the target is an Input channel (no delay, no polarity). no_gain: an Input channel without a gain
-    block (Input 3/4), gain 0 dB only. biquads: the Channel's Biquad budget (None = unchecked).
+    block (Input 3/4), gain 0 dB only; implies bus. biquads: the Channel's Biquad budget (None = unchecked).
     Returns {'name', 'gain', 'delay', 'polarity', 'blocks'} (name None if absent; delay in samples;
     each block {'line', 'type', 'design', 'params', 'bypass', 'sections'}), or raises FilterFileError
     with up to MAX_ERRORS messages "line N: ...".
     """
+    bus = bus or no_gain
     errors = []
 
     def err(n, msg):
@@ -508,7 +509,7 @@ def main(argv):
         with open(argv[1], 'rb') as fh:
             data = fh.read()
         try:
-            r = parse(data, bus=bus or no_gain, biquads=biquads, no_gain=no_gain)
+            r = parse(data, bus=bus, biquads=biquads, no_gain=no_gain)
         except FilterFileError as e:
             print('\n'.join(e.errors))
             return 1

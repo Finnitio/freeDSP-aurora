@@ -79,11 +79,12 @@ std::string filterFileErrorsJson( const std::vector<std::string>& errors );
 /*! JsonDocument capacity for filterFilePatch() plus "ch", "idx" and "preset". */
 size_t filterFilePatchCapacity( const FilterFileRow& row );
 
-/*! The matrix patch fields (MatrixModel::apply) that replace a Channel's Filter row: name (if the
- *  file has one), unless noGain gain and gainBypass off, on an Output polarity, delayUs and
- *  delayBypass off, and "slots", the whole list of Slots. The caller adds "ch", "idx" and "preset". The patch refers
- *  to row's name, so row must outlive it. False if the document was too small (see
+/*! The matrix patch fields (MatrixModel::apply) that replace a Channel's Filter row, for the
+ *  Channel row was parsed against (limits): name (if the file has one), unless limits.noGain
+ *  gain and gainBypass off, unless limits.bus polarity, delayUs and delayBypass off, and "slots",
+ *  the whole list of Slots. The caller adds "ch", "idx" and "preset". The patch refers to row's
+ *  name, so row must outlive it. False if the document was too small (see
  *  filterFilePatchCapacity()). */
-bool filterFilePatch( const FilterFileRow& row, bool bus, bool noGain, JsonObject patch );
+bool filterFilePatch( const FilterFileRow& row, const FilterFileLimits& limits, JsonObject patch );
 
 #endif

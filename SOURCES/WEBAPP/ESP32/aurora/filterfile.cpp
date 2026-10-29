@@ -756,16 +756,16 @@ size_t filterFilePatchCapacity( const FilterFileRow& row )
   return JSON_OBJECT_SIZE( 12 ) + JSON_ARRAY_SIZE( row.blocks.size() ) + row.blocks.size() * JSON_OBJECT_SIZE( kSlotFields );
 }
 
-bool filterFilePatch( const FilterFileRow& row, bool bus, bool noGain, JsonObject patch )
+bool filterFilePatch( const FilterFileRow& row, const FilterFileLimits& limits, JsonObject patch )
 {
   if( row.hasName )
     patch["name"] = row.name.c_str();  // by reference: row outlives the patch
-  if( !noGain )
+  if( !limits.noGain )
   {
     patch["gain"] = row.gain;
     patch["gainBypass"] = false;
   }
-  if( !bus )
+  if( !limits.bus )
   {
     patch["polarity"] = row.inverted;
     patch["delayUs"] = row.delay * 1e6 / kFs;  // the model rounds back to the same samples
