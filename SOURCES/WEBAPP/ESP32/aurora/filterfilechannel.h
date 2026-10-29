@@ -19,7 +19,7 @@ MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, i
                                      FilterFileRow& row, std::vector<std::string>& errors );
 
 /*! Step 2: replaces the Channel's Filter row with row as one patch made against Preset `preset`,
- *  exactly like a manual edit (MatrixModel::apply): Link group, Autosave, conflict. */
+ *  exactly like a manual edit (MatrixModel::apply): Links, Autosave, conflict. */
 MatrixEditResult applyFilterFile( MatrixModel& model, const char* ch, int idx, int preset, const FilterFileRow& row,
                                   uint32_t nowMs );
 

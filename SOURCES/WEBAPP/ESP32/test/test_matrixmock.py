@@ -64,7 +64,7 @@ def test_state_has_what_the_page_reads(url):
         assert key in s
     assert len(s['choices']) == 26 and len(s['buses']) == 4 and len(s['outs']) == 8
     out = s['outs'][0]
-    for key in ('name', 'route', 'mute', 'gain', 'gainBypass', 'link', 'polarity', 'delayUs', 'delaySamples',
+    for key in ('name', 'route', 'mute', 'gain', 'gainBypass', 'polarity', 'delayUs', 'delaySamples',
                 'delayMm', 'delayBypass', 'slots', 'budget', 'used', 'free'):
         assert key in out
     assert 'avail' in out['slots'][0]
@@ -72,10 +72,12 @@ def test_state_has_what_the_page_reads(url):
 
 def test_names_say_input_and_output_channels(url):
     s = state(url)
-    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2']
+    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2', 'Input 3', 'Input 4']
     assert [b['name'] for b in s['buses']][:2] == ['Input 1', 'Input 2']
-    status, body = call(url, '/matrix', {'linkGroup': 'bus', 'delay': True, 'preset': 0})
+    call(url, '/matrix', {'link': {'side': 'bus', 'op': 'add'}})
+    status, body = call(url, '/matrix', {'link': {'side': 'bus', 'i': 0, 'aspect': 'delay', 'ch': 0, 'on': True}})
     assert status == 400 and 'Input channels have no delay link' in body
+    assert state(url)['links']['bus']['links'][0]['name'] == 'Input A'
 
 
 def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
@@ -84,7 +86,7 @@ def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
     assert [b.get('after') for b in s['buses']] == [None, None, 0, 1]
     for b in s['buses'][2:]:
         assert not {'source', 'mute', 'gain', 'gainBypass'} & set(b)
-        assert {'name', 'link', 'slots', 'budget', 'used', 'free'} <= set(b)
+        assert {'name', 'slots', 'budget', 'used', 'free'} <= set(b)
     assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'mute': True}) == (400, 'Input 3 has no mute')
     assert call(url, '/matrix', {'ch': 'bus', 'idx': 3, 'source': 0}) == (400, 'Input 4 has no source')
     assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'gain': -3}) == (400, 'Input 3 has no gain')
@@ -96,7 +98,30 @@ def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
     call(url, '/preset', {'pre': 0})
     assert state(url)['buses'][2]['used'] == 1
     exported = json.loads(call(url, '/preset.param')[1])
-    assert exported['v'] == 4 and set(exported['buses'][2]) == {'name', 'link', 'slots'}
+    assert exported['v'] == 5 and set(exported['buses'][2]) == {'name', 'slots'}
+    # their only Links cell is Filters
+    assert link(url, side='bus', op='add')[0] == 200
+    cells = state(url)['links']['bus']['links'][0]['cells']
+    assert cells['mute'] == [False, False, 'n/a', 'n/a'] and cells['filters'] == [False] * 4
+    assert link(url, side='bus', i=0, aspect='gain', ch=2, on=True) == (400, 'Input 3 has no gain')
+    assert link(url, side='bus', i=0, aspect='filters', ch=2, on=True)[0] == 200
+
+
+def test_outputs_route_from_input_3_and_4(url):
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 0, 'route': 3, 'preset': 0})[0] == 200
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'route': 4, 'preset': 0})[0] == 200
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'route': 5}) == (400, 'no such route')
+    s = state(url)
+    assert [s['outs'][0]['route'], s['outs'][1]['route']] == [3, 4]
+    exported = call(url, '/preset.param')[1]
+    call(url, '/preset', {'pre': 3})
+    assert call(url, '/matrix/import?preset=3', exported)[0] == 200
+    s = state(url)
+    assert [s['outs'][0]['route'], s['outs'][1]['route']] == [3, 4]
+
+
+def test_a_two_input_plugin_keeps_three_routes():
+    assert matrixmock.Matrix(nbus=2, nbusgain=2).state()['routes'] == ['Input 1', 'Input 2', 'Input 1+2']
 
 
 def test_patch_is_checked_like_the_firmware(url):
@@ -115,12 +140,49 @@ def test_slots_respect_the_biquad_budget(url):
     assert state(url)['outs'][7]['free'] == 0
 
 
-def test_linked_gain_follows(url):
-    for i in (4, 5):
-        call(url, '/matrix', {'ch': 'out', 'idx': i, 'link': 'B'})
-    call(url, '/matrix', {'linkGroup': 'B', 'gain': True})
-    call(url, '/matrix', {'ch': 'out', 'idx': 4, 'gain': -9})
-    assert state(url)['outs'][5]['gain'] == -9
+def link(url, **f):
+    return call(url, '/matrix', {'link': f, 'preset': 0})
+
+
+def test_demo_has_links_with_held_cells(url):
+    links = state(url)['links']['out']
+    assert links['max'] == 4 and links['aspects'] == ['mute', 'filters', 'gain', 'delay']
+    assert [l['name'] for l in links['links']] == ['Woofers', 'Tweeters']
+    tweeters = links['links'][1]['cells']
+    assert tweeters['mute'][:5] == ['held by Woofers'] * 4 + [False]
+    assert tweeters['filters'][:4] == ['held by Woofers', 'held by Woofers', True, True]
+
+
+def test_links_tick_copy_and_follow(url):
+    call(url, '/matrix', {'ch': 'out', 'idx': 4, 'gain': -4, 'preset': 0})
+    call(url, '/matrix', {'ch': 'out', 'idx': 5, 'gain': 2, 'preset': 0})
+    assert link(url, side='out', op='add')[0] == 200
+    assert state(url)['links']['out']['links'][2]['name'] == 'Output A'  # the first free default name
+    for ch in (4, 5):
+        assert link(url, side='out', i=2, aspect='gain', ch=ch, on=True)[0] == 200
+    assert state(url)['outs'][5]['gain'] == -4  # copied from the first tick
+    call(url, '/matrix', {'ch': 'out', 'idx': 5, 'gain': -9, 'preset': 0})
+    assert state(url)['outs'][4]['gain'] == -9
+    assert link(url, side='out', i=2, aspect='mute', ch=0, on=True) == (400, 'Woofer L is in Woofers for mute')
+    assert link(url, side='out', op='add')[0] == 200
+    assert link(url, side='out', op='add') == (400, 'a side has at most 4 Links')
+    assert link(url, side='out', i=2, op='del')[0] == 200
+    call(url, '/matrix', {'ch': 'out', 'idx': 5, 'gain': 1, 'preset': 0})
+    assert state(url)['outs'][4]['gain'] == -9  # deleting keeps the values
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 0, 'link': 'A'}) == (400, 'unknown field link')
+
+
+def test_links_travel_with_the_preset(url):
+    exported = json.loads(call(url, '/preset.param')[1])
+    assert exported['v'] == 5
+    assert exported['links']['out'][0] == {'name': 'Woofers', 'mute': [0, 1, 2, 3], 'filters': [0, 1],
+                                           'gain': [0, 1], 'delay': []}
+    call(url, '/preset', {'pre': 3})
+    assert state(url)['links']['out']['links'] == []
+    assert call(url, '/matrix/import?preset=3', json.dumps(exported))[0] == 200
+    assert [l['name'] for l in state(url)['links']['out']['links']] == ['Woofers', 'Tweeters']
+    old = dict(exported, v=4)
+    assert call(url, '/matrix/import?preset=3', json.dumps(old)) == (400, 'preset version too old')
 
 
 def test_filter_file_round_trip_and_plot(url):

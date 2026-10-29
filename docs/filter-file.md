@@ -26,7 +26,8 @@ calculated.
 - **All or nothing.** If the file has any error, nothing changes. Aurora lists every error with
   its line number, up to 20.
 - The import is one change to the active Preset, like a manual edit: it goes through the
-  Channel's Link group, Autosave stores it, and it conflicts if a Preset switch is in progress.
+  Channel's Links (the other members of each column it changes get the same values), Autosave
+  stores it, and it conflicts if a Preset switch is in progress.
   There is no undo.
 - The blocks take the Channel's biquads in file order. They must fit the Channel's Biquad budget.
 - `POST /matrix/filterfile?ch=bus|out&idx=n&preset=n` takes the file as the body. Its heap peak

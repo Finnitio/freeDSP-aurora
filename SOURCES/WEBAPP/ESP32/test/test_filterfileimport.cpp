@@ -1,6 +1,6 @@
 // Host tests for the Filter file import into a matrix Channel (filterfilechannel.cpp): the file
-// replaces the Filter row as one patch through the model, with the Channel's limits, its Link
-// group and the Preset conflict, and a rejected file changes and writes nothing.
+// replaces the Filter row as one patch through the model, with the Channel's limits, its
+// Links and the Preset conflict, and a rejected file changes and writes nothing.
 // Run: SOURCES/WEBAPP/ESP32/test/run.sh (runs all host tests)
 // Links: filterfilechannel.cpp filterfile.cpp matrixmodel.cpp AudioFilterFactory.cpp
 // Uses: ArduinoJson
@@ -168,13 +168,19 @@ static void unknownChannelsAreBadRequests()
   assert(r.status == MATRIX_EDIT_BAD_REQUEST && r.errors[0] == "unknown channel kind");
 }
 
-static void theLinkGroupTakesTheLinkedAspects()
+// A Link whose Filters and Gain columns hold Output 1 and 2 shares the import; delay stays.
+static void theLinkTakesTheLinkedAspects()
 {
   CountingPort port;
   MatrixModel m(port, 2, 8, 10, 1920);
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"link\":\"A\"}").empty());
-  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"link\":\"A\"}").empty());
-  assert(patch(m, "{\"linkGroup\":\"A\",\"filters\":true,\"gain\":true}").empty());
+  assert(patch(m, "{\"link\":{\"side\":\"out\",\"op\":\"add\"}}").empty());
+  for (const char* aspect : { "filters", "gain" })
+    for (int ch = 0; ch < 2; ch++)
+    {
+      const std::string tick = std::string("{\"link\":{\"side\":\"out\",\"i\":0,\"aspect\":\"") + aspect
+        + "\",\"ch\":" + std::to_string(ch) + ",\"on\":true}}";
+      assert(patch(m, tick.c_str()).empty());
+    }
 
   assert(import(m, "out", 0, std::string(kHead) + "name Left\ngain -2 dB\ndelay 1 ms\n" + kPeq).status == MATRIX_EDIT_OK);
   DynamicJsonDocument st = stateOf(m);
@@ -234,7 +240,7 @@ int main()
   aRejectedFileChangesAndWritesNothing();
   theChannelsLimitsApply();
   unknownChannelsAreBadRequests();
-  theLinkGroupTakesTheLinkedAspects();
+  theLinkTakesTheLinkedAspects();
   aPresetConflictRejectsTheImport();
   aFilterOnlyInputChannelTakesOnlySlots();
   printf("all tests passed\n");
