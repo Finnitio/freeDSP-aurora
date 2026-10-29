@@ -8,7 +8,7 @@
 
 static std::string toString( const JsonDocument& doc );
 
-static const int kPresetVersion = 4;  // 4: Links replace Link groups; older files are not read
+static const int kPresetVersion = 5;  // 4: Input 3/4, 5: Links replace Link groups; older files are not read
 
 bool parseChannelKind( const char* ch, MatrixChannelKind& kind )
 {
@@ -420,9 +420,10 @@ std::string MatrixModel::editSlot( JsonObject op, Channel& c, int at ) const
 }
 
 //==============================================================================
-MatrixModel::MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad, int maxDelay )
+MatrixModel::MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad, int maxDelay, int nbusGain )
   : port_( port ), nbus_( nbus < MATRIX_MAX_BUS ? nbus : MATRIX_MAX_BUS ),
     nout_( nout < MATRIX_MAX_OUT ? nout : MATRIX_MAX_OUT ), nbiquad_( nbiquad > 0 ? nbiquad : 0 ),
+    nbusGain_( nbusGain < 0 || nbusGain > nbus_ ? nbus_ : nbusGain ),
     maxDelay_( maxDelay > 0 && maxDelay < MATRIX_MAX_DELAY_SAMPLES ? maxDelay : MATRIX_MAX_DELAY_SAMPLES ),
     spdif_( 0 ), dirty_( false ), lastChange_( 0 ), presetSwitching_( false ), preset_( 0 )
 {
@@ -448,7 +449,7 @@ void MatrixModel::reset( void )
     bus_[b].polarity = false;
     bus_[b].delay = 0;
     bus_[b].delayBypass = false;
-    bus_[b].sel = (int)sourceCode( b );  // Analog 1, Analog 2
+    bus_[b].sel = hasGain( MATRIX_BUS, b ) ? (int)sourceCode( b ) : 0;  // Analog 1, Analog 2; none for Input 3/4
     bus_[b].slots.clear();
   }
   for( int o = 0; o < nout_; o++ )
@@ -526,7 +527,7 @@ MatrixModel::ChannelDiff MatrixModel::diffAt( const Snapshot& before, int n ) co
 /*! The route or Source, polarity and delay writes of a Channel that differ (not gain, not biquads). */
 void MatrixModel::writeBlocks( const ChannelDiff& d )
 {
-  if( d.now.sel != d.was.sel )
+  if( d.now.sel != d.was.sel && hasGain( d.kind, d.idx ) )
   {
     if( d.kind == MATRIX_BUS ) port_.writeSource( d.idx, (uint32_t)d.now.sel ); else port_.writeRoute( d.idx, d.now.sel );
   }
@@ -547,7 +548,8 @@ void MatrixModel::writeChanges( const Snapshot& before )
   for( int n = 0; n < nbus_ + nout_; n++ )
   {
     const ChannelDiff d = diffAt( before, n );
-    ramp[n] = linear( d.now ) != 0.0 && ( d.now.sel != d.was.sel || needsRamp( d.was, d.now ) );
+    // a filter-only Input channel has no gain block to ramp (ADR 0007)
+    ramp[n] = hasGain( d.kind, d.idx ) && linear( d.now ) != 0.0 && ( d.now.sel != d.was.sel || needsRamp( d.was, d.now ) );
     if( ramp[n] )
     {
       port_.writeGain( d.kind, d.idx, 0.0 );
@@ -559,7 +561,8 @@ void MatrixModel::writeChanges( const Snapshot& before )
   for( int n = 0; n < nbus_ + nout_; n++ )
   {
     const ChannelDiff d = diffAt( before, n );
-    if( !ramp[n] && linear( d.now ) != linear( d.was ) ) port_.writeGain( d.kind, d.idx, linear( d.now ) );
+    if( !ramp[n] && hasGain( d.kind, d.idx ) && linear( d.now ) != linear( d.was ) )
+      port_.writeGain( d.kind, d.idx, linear( d.now ) );
     writeBlocks( d );
     bool slotsChanged = d.now.slots.size() != d.was.slots.size();
     for( size_t i = 0; !slotsChanged && i < d.now.slots.size(); i++ )
@@ -591,7 +594,7 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
   for( int n = 0; n < nbus_ + nout_; n++ )
   {
     const ChannelDiff d = diffAt( before, n );
-    marked[n] = d.now.sel != d.was.sel || needsRamp( d.was, d.now );
+    marked[n] = hasGain( d.kind, d.idx ) && ( d.now.sel != d.was.sel || needsRamp( d.was, d.now ) );
     if( shared && marked[n] && linear( d.was ) != 0.0 )
     {
       port_.writeGain( d.kind, d.idx, 0.0 );
@@ -604,7 +607,8 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
   for( int n = 0; n < nbus_ + nout_; n++ )
   {
     const ChannelDiff d = diffAt( before, n );
-    if( !marked[n] && linear( d.now ) != linear( d.was ) ) port_.writeGain( d.kind, d.idx, linear( d.now ) );
+    if( !marked[n] && hasGain( d.kind, d.idx ) && linear( d.now ) != linear( d.was ) )
+      port_.writeGain( d.kind, d.idx, linear( d.now ) );
     writeBlocks( d );
     writeStages( d.kind, d.idx, d.now, &d.was );
   }
@@ -665,10 +669,12 @@ bool MatrixModel::aspectOffered( MatrixChannelKind side, int aspect ) const
   return side == MATRIX_BUS ? kLinkAspects[aspect].onBus : kLinkAspects[aspect].onOut;
 }
 
-/*! A cell of the Links grid: the aspect is offered on the side and the Channel has the block. */
+/*! A cell of the Links grid: the aspect is offered on the side and the Channel has the block
+ *  (a filter-only Input channel has only Filters). */
 bool MatrixModel::cellExists( MatrixChannelKind side, int aspect, int ch ) const
 {
-  return aspectOffered( side, aspect ) && ch >= 0 && ch < ( side == MATRIX_BUS ? nbus_ : nout_ );
+  return aspectOffered( side, aspect ) && ch >= 0 && ch < ( side == MATRIX_BUS ? nbus_ : nout_ )
+      && ( aspect == MATRIX_ASPECT_FILTERS || hasGain( side, ch ) );
 }
 
 int MatrixModel::holder( const LinkList& links, int aspect, int ch )
@@ -984,6 +990,18 @@ std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
 
   Channel next = isBus ? bus_[idx] : out_[idx];
   const Channel prev = next;
+  if( !hasGain( chKind, idx ) )  // filter-only Input channel (ADR 0007)
+    for( JsonPair kv : patch )
+    {
+      const char* key = kv.key().c_str();
+      if( strcmp( key, "source" ) == 0 || strcmp( key, "mute" ) == 0 || strcmp( key, "gain" ) == 0
+          || strcmp( key, "gainBypass" ) == 0 )
+      {
+        char buf[48];
+        snprintf( buf, sizeof( buf ), "Input %d has no %s", idx + 1, key );
+        return buf;
+      }
+    }
   bool slotChanged = false;
   bool muteChanged = false, gainChanged = false, delayChanged = false, polarityChanged = false;
 
@@ -1149,8 +1167,11 @@ void MatrixModel::applyAll( void )
 {
   for( int b = 0; b < nbus_; b++ )
   {
-    port_.writeSource( b, (uint32_t)bus_[b].sel );
-    port_.writeGain( MATRIX_BUS, b, linear( bus_[b] ) );
+    if( hasGain( MATRIX_BUS, b ) )
+    {
+      port_.writeSource( b, (uint32_t)bus_[b].sel );
+      port_.writeGain( MATRIX_BUS, b, linear( bus_[b] ) );
+    }
     writeStages( MATRIX_BUS, b, bus_[b], NULL );
   }
   for( int o = 0; o < nout_; o++ )
@@ -1229,14 +1250,22 @@ bool MatrixModel::filterRow( const char* ch, int idx, FilterFileRow& row ) const
 }
 
 //==============================================================================
-void MatrixModel::putChannel( JsonArray arr, const Channel& c, const char* selKey, bool withLimits ) const
+void MatrixModel::putChannel( JsonArray arr, const Channel& c, const char* selKey, bool withLimits, int after ) const
 {
   JsonObject o = arr.createNestedObject();
   o["name"] = c.name.c_str();
-  o[selKey] = c.sel;
-  o["mute"] = c.mute;
-  o["gain"] = c.gain;
-  o["gainBypass"] = c.gainBypass;
+  if( after >= 0 )  // filter-only Input channel: no Source, mute or gain
+  {
+    if( withLimits )
+      o["after"] = after;
+  }
+  else
+  {
+    o[selKey] = c.sel;
+    o["mute"] = c.mute;
+    o["gain"] = c.gain;
+    o["gainBypass"] = c.gainBypass;
+  }
   if( strcmp( selKey, "route" ) == 0 )  // Outputs only
   {
     o["polarity"] = c.polarity;
@@ -1347,7 +1376,7 @@ std::string MatrixModel::stateJson( void ) const
   }
   JsonArray buses = doc.createNestedArray( "buses" );
   for( int b = 0; b < nbus_; b++ )
-    putChannel( buses, bus_[b], "source", true );
+    putChannel( buses, bus_[b], "source", true, followed( b ) );
   JsonArray outs = doc.createNestedArray( "outs" );
   for( int o = 0; o < nout_; o++ )
     putChannel( outs, out_[o], "route", true );
@@ -1388,23 +1417,35 @@ std::string MatrixModel::savePreset( void ) const
   }
   JsonArray buses = doc.createNestedArray( "buses" );
   for( int b = 0; b < nbus_; b++ )
-    putChannel( buses, bus_[b], "source", false );
+    putChannel( buses, bus_[b], "source", false, followed( b ) );
   JsonArray outs = doc.createNestedArray( "outs" );
   for( int o = 0; o < nout_; o++ )
     putChannel( outs, out_[o], "route", false );
   return toString( doc );
 }
 
-std::string MatrixModel::readChannel( JsonObject o, bool isBus, Channel& c ) const
+std::string MatrixModel::readChannel( JsonObject o, MatrixChannelKind kind, int idx, Channel& c ) const
 {
+  const bool isBus = ( kind == MATRIX_BUS );
+  const bool gainBlock = hasGain( kind, idx );
   const char* n = o["name"].as<const char*>();
   if( !n || strlen( n ) > MATRIX_NAME_LEN )
     return "bad name";
-  if( !o["mute"].is<bool>() )
+  if( !gainBlock )  // filter-only Input channel: name and Slots only
+  {
+    if( o.containsKey( "mute" ) || o.containsKey( "gain" ) || o.containsKey( "gainBypass" ) || o.containsKey( "source" ) )
+    {
+      char buf[48];
+      snprintf( buf, sizeof( buf ), "Input %d has no gain, mute or Source", idx + 1 );
+      return buf;
+    }
+    c.sel = 0;
+  }
+  else if( !o["mute"].is<bool>() )
     return "bad mute";
-  if( !o["gain"].is<float>() || !( o["gain"].as<float>() >= kGainMin && o["gain"].as<float>() <= kGainMax ) )
+  else if( !o["gain"].is<float>() || !( o["gain"].as<float>() >= kGainMin && o["gain"].as<float>() <= kGainMax ) )
     return "bad gain";
-  if( isBus )
+  else if( isBus )
   {
     if( !o["source"].is<long>() || !sourceValid( o["source"].as<long>() ) )
       return "bad source";
@@ -1478,8 +1519,8 @@ std::string MatrixModel::readChannel( JsonObject o, bool isBus, Channel& c ) con
   if( used( c ) > nbiquad_ )
     return "too many slots";
   c.name = n;
-  c.mute = o["mute"].as<bool>();
-  c.gain = o["gain"].as<float>();
+  c.mute = gainBlock && o["mute"].as<bool>();
+  c.gain = gainBlock ? o["gain"].as<float>() : 0.0f;
   return "";
 }
 
@@ -1609,13 +1650,13 @@ std::string MatrixModel::parsePreset( char* json, ParsedPreset& out ) const
 
   for( int b = 0; b < nbus_; b++ )
   {
-    std::string err = readChannel( buses[b], true, out.bus[b] );
+    std::string err = readChannel( buses[b], MATRIX_BUS, b, out.bus[b] );
     if( !err.empty() )
       return err;
   }
   for( int o = 0; o < nout_; o++ )
   {
-    std::string err = readChannel( outs[o], false, out.out[o] );
+    std::string err = readChannel( outs[o], MATRIX_OUT, o, out.out[o] );
     if( !err.empty() )
       return err;
   }

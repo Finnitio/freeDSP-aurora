@@ -42,7 +42,7 @@ SLOPE = (0.1, 1.0)
 MAX_DELAY = 1920
 MAX_LINKS = 4  # per side (MATRIX_MAX_LINKS)
 LINK_ASPECTS = {'bus': ('mute', 'filters', 'gain'), 'out': ('mute', 'filters', 'gain', 'delay')}
-PRESET_VERSION = 4  # kPresetVersion
+PRESET_VERSION = 5  # kPresetVersion
 NUMPRESETS = 4
 TYPES = ['peq', 'hp', 'lp', 'lshelf', 'hshelf', 'phase']
 ROUTES = ['Input 1', 'Input 2', 'Input 1+2']
@@ -164,8 +164,10 @@ class EditError(Exception):
 # ---- The matrix model
 
 class Matrix:
-    def __init__(self, nbus=2, nout=8, nbiquad=10, maxdly=MAX_DELAY):
+    def __init__(self, nbus=4, nout=8, nbiquad=10, maxdly=MAX_DELAY, nbusgain=2):
+        # Input channels from nbusgain on are filter-only: no Source, gain or mute (ADR 0007)
         self.nbus, self.nout, self.nbiquad = nbus, nout, nbiquad
+        self.nbusgain = min(nbusgain, nbus)
         self.maxdly = maxdly if 0 < maxdly < MAX_DELAY else MAX_DELAY
         self.preset = 0
         self.files = [None] * NUMPRESETS  # per Preset slot its stored Preset (savePreset()), None = no file
@@ -179,14 +181,24 @@ class Matrix:
         self.links = {'bus': [], 'out': []}
         ch = {'mute': False, 'gain': 0.0, 'gainBypass': False, 'polarity': False, 'delay': 0, 'delayBypass': False,
               'slots': []}
-        self.buses = [dict(copy.deepcopy(ch), name='Input %d' % (b + 1), sel=source_code(b)) for b in range(self.nbus)]
+        self.buses = [dict(copy.deepcopy(ch), name='Input %d' % (b + 1), sel=source_code(b) if b < self.nbusgain else 0)
+                      for b in range(self.nbus)]
         self.outs = [dict(copy.deepcopy(ch), name='Output %d' % (o + 1), sel=0, mute=True) for o in range(self.nout)]
 
     # -- JSON as the firmware sends it
 
+    def filter_only(self, is_bus, idx):
+        return is_bus and idx >= self.nbusgain
+
     def channel_json(self, c, is_bus, limits):
-        o = {'name': c['name'], 'source' if is_bus else 'route': c['sel'], 'mute': c['mute'], 'gain': c['gain'],
-             'gainBypass': c['gainBypass']}
+        idx = next(i for i, x in enumerate(self.buses if is_bus else self.outs) if x is c)
+        if self.filter_only(is_bus, idx):  # name and Slots; the state says which Input it follows
+            o = {'name': c['name']}
+            if limits:
+                o['after'] = (idx - self.nbusgain) % self.nbusgain
+        else:
+            o = {'name': c['name'], 'source' if is_bus else 'route': c['sel'], 'mute': c['mute'], 'gain': c['gain'],
+                 'gainBypass': c['gainBypass']}
         if not is_bus:
             o.update(polarity=c['polarity'], delaySamples=c['delay'], delayBypass=c['delayBypass'])
             if limits:
@@ -214,10 +226,17 @@ class Matrix:
                 col = []
                 for ch in range(n):
                     h = self.holder(side, a, ch)
-                    col.append(h == i if h in (None, i) else 'held by ' + self.links[side][h]['name'])
+                    if not self.cell_exists(side, a, ch):
+                        col.append('n/a')
+                    else:
+                        col.append(h == i if h in (None, i) else 'held by ' + self.links[side][h]['name'])
                 cells[a] = col
             out.append({'name': l['name'], 'cells': cells})
         return {'max': MAX_LINKS, 'aspects': list(LINK_ASPECTS[side]), 'links': out}
+
+    def cell_exists(self, side, aspect, ch):
+        """A Links cell: Input 3/4 have only Filters."""
+        return aspect in LINK_ASPECTS[side] and (aspect == 'filters' or not self.filter_only(side == 'bus', ch))
 
     def holder(self, side, aspect, ch):
         for i, l in enumerate(self.links[side]):
@@ -315,6 +334,10 @@ class Matrix:
         lst = self.buses if is_bus else self.outs
         if not 0 <= idx < len(lst):
             raise EditError('no such channel')
+        if self.filter_only(is_bus, idx):
+            for key in ('source', 'mute', 'gain', 'gainBypass'):
+                if key in patch:
+                    raise EditError('Input %d has no %s' % (idx + 1, key))
         nxt = copy.deepcopy(lst[idx])
         changed = set()  # of mute, gain, delay, filters
         for key, v in patch.items():
@@ -470,6 +493,8 @@ class Matrix:
         if not is_int(ch) or not 0 <= ch < len(lst):
             raise EditError('no such channel')
         on = self.boolean('on', p.get('on'))
+        if not self.cell_exists(side, aspect, ch):
+            raise EditError('%s has no %s' % (lst[ch]['name'], aspect))
         column = links[i]['members'].setdefault(aspect, [])
         h = self.holder(side, aspect, ch)
         if not on:

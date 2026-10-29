@@ -56,7 +56,8 @@ def matrix(tmp_path_factory):
 def test_matrix_kind_and_counts(matrix):
     _, ini = matrix
     assert ini['kind'] == 'matrix'
-    assert ini['nbus'] == 2
+    assert ini['nbus'] == 4
+    assert len(ini['busgain']) == 2   # Input 3/4 have no gain block
     assert ini['nout'] == 8
     assert ini['nbiquad'] == 30
     assert ini['maxdly'] == 1920
@@ -65,33 +66,35 @@ def test_matrix_kind_and_counts(matrix):
 def test_matrix_biquad_first_coefficient_addresses(matrix):
     # Addresses from SigmaStudio's matrix_IC_1_PARAM.h (B2 of the stage).
     # Layout: Channel-major, 30 stages per Channel; part _2 follows part _1
-    # but is not adjacent in memory.
+    # but is not adjacent in memory. Input 3/4 (BusChain3/4) follow Input 1/2.
     _, ini = matrix
     bus, out = ini['busbiquad'], ini['outbiquad']
-    assert len(bus) == 2 * 30
+    assert len(bus) == 4 * 30
     assert len(out) == 8 * 30
-    assert bus[0] == 15548 and bus[1] == 15553   # Bus 1 stage 0, 1
+    assert bus[0] == 15548 and bus[1] == 15553   # Input 1 stage 0, 1
     assert bus[15] == 15698                      # BusChain1_2 stage 0
-    assert bus[30] != bus[0] and bus[45] == 15773  # Bus 2, BusChain2_2
-    assert out[0] == 15904 and out[14] == 15974  # OutChain1_1
-    assert out[15] == 16504                      # OutChain1_2
-    assert out[8 * 30 - 15] == 16954             # OutChain8_2 stage 0
+    assert bus[30] == 15623 and bus[45] == 15773  # Input 2, BusChain2_2
+    assert bus[60] == 15848 and bus[75] == 15998  # Input 3, BusChain3_2
+    assert bus[90] == 15923 and bus[105] == 16073  # Input 4, BusChain4_2
+    assert out[0] == 16220 and out[14] == 16290  # OutChain1_1
+    assert out[15] == 16820                      # OutChain1_2
+    assert out[8 * 30 - 15] == 17270             # OutChain8_2 stage 0
     assert None not in bus and None not in out
 
 
 def test_matrix_per_channel_addresses(matrix):
     _, ini = matrix
     assert ini['busgain'] == [15543, 15546]
-    assert ini['outgain'][0] == 15873 and len(ini['outgain']) == 8
-    assert ini['outpol'] == list(range(17168, 17176))
-    assert ini['outdly'] == list(range(15896, 15904))
-    assert ini['outroute'] == list(range(17160, 17168))
+    assert ini['outgain'][0] == 16189 and len(ini['outgain']) == 8
+    assert ini['outpol'] == list(range(17484, 17492))
+    assert ini['outdly'] == list(range(16212, 16220))
+    assert ini['outroute'] == list(range(17476, 17484))
 
 
 def test_matrix_keeps_existing_addresses(matrix):
     _, ini = matrix
     assert ini['ninputs'] == 2
-    assert ini['master'] == 17105
+    assert ini['master'] == 17421
     assert len(ini['spdifout']) == 14
 
 

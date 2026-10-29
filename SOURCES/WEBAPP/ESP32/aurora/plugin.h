@@ -157,6 +157,7 @@ struct tSpdifOutput
 struct tMatrixMeta
 {
   int nbus;
+  int nbusgain;  //!< Input channels with a gain block (Source, gain, mute); the rest are filter-only
   int nout;
   int nbiquad;
   int maxdly;  //!< max Output delay in samples

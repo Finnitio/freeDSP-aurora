@@ -30,6 +30,7 @@ button.on{background-color:#802020}
 .file{display:inline-block;box-sizing:border-box;height:30px;line-height:28px;padding:0 10px;border:1px solid #808080;border-radius:2px;color:#fff;text-decoration:none;cursor:pointer}
 .slot{border:1px solid #606060;border-radius:3px;padding:2px 8px;margin:8px 0}
 .lbl{flex:0 0 40px}
+.after{flex:1 1 80px;min-width:0;color:#a0a0a0}  /* Input 3/4 in place of the Source */
 #plot{width:100%;height:200px;background:#101010;border:1px solid #606060}
 button.wide{width:100%;height:32px;border-top-width:1px}
 button:disabled{opacity:.4}
@@ -265,12 +266,16 @@ function esc(s){return s.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/<
 function opts(list,sel,val,txt){
   return list.map(function(o,i){var v=val(o,i);return "<option value='"+v+"'"+(v==sel?" selected":"")+">"+txt(o)+"</option>";}).join("");
 }
+// Input 3/4 are filter-only (ADR 0007): the firmware reports the Input they follow as "after"
+// and no Source, mute or gain.
+function filterOnly(c){return c.after!=null;}
 function row(ch,idx,c,sel){
+  var only=filterOnly(c);
   return "<div class='row'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"send('"+ch+"',"+idx+",{name:this.value})\">"
-   +sel
-   +"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>"
+   +(only?"<span class='after'>after Input "+(c.after+1)+"</span>":sel)
+   +(only?"":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
    +"<button class='mute' onclick=\"openF('"+ch+"',"+idx+")\">Filter</button>"
-   +field("g"+ch+idx,ch,idx,-1,"gain",c.gain)+"<span>dB</span></div>";
+   +(only?"":field("g"+ch+idx,ch,idx,-1,"gain",c.gain)+"<span>dB</span>")+"</div>";
 }
 function busy(sel){
   var a=document.activeElement;
@@ -406,8 +411,9 @@ function orderSel(i,s){
     return "<option value='"+j+"'"+(o.d==s.design&&o.o==s.order?" selected":"")+(o.c<=s.avail?"":" disabled")+">"+cname(o)+"</option>";}).join("")+"</select>";
 }
 function sendTop(f){send(view.ch,view.idx,f);}
-// gain block (all Channels), polarity and delay (Output channels only)
+// gain block (all Channels but Input 3/4), polarity and delay (Output channels only)
 function topHtml(c){
+  if(filterOnly(c))return "";
   var h="<div class='slot'><div class='row'><b class='name'>Gain</b>"
    +"<button class='mute"+(c.gainBypass?" on":"")+"' onclick='sendTop({gainBypass:"+!c.gainBypass+"})'>Bypass</button></div>"
    +"<div class='row'>"+field("tg"+view.ch+view.idx,view.ch,view.idx,-1,"gain",c.gain)+"<span>dB</span></div></div>";
@@ -460,7 +466,7 @@ function coeffs(){
 }
 // Magnitude of the firmware's (8.24 quantized) biquads, H=(b0+b1z^-1+b2z^-2)/(1-a1z^-1-a2z^-2).
 function mag(f){
-  var c=chan(),w=2*Math.PI*f/cf.fs,c1=Math.cos(w),s1=Math.sin(w),c2=Math.cos(2*w),s2=Math.sin(2*w),db=c.gainBypass?0:c.gain;
+  var c=chan(),w=2*Math.PI*f/cf.fs,c1=Math.cos(w),s1=Math.sin(w),c2=Math.cos(2*w),s2=Math.sin(2*w),db=c.gainBypass||filterOnly(c)?0:c.gain;
   cf.bq.forEach(function(q){
     var nr=q[0]+q[1]*c1+q[2]*c2,ni=-q[1]*s1-q[2]*s2,dr=1-q[3]*c1-q[4]*c2,di=q[3]*s1+q[4]*s2;
     db+=10*Math.log10((nr*nr+ni*ni)/(dr*dr+di*di));
