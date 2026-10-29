@@ -10,6 +10,9 @@ R"!^!(
 <link rel="stylesheet" href="dark.css">
 <style>
 body{padding:0 8px;max-width:640px;margin:0 auto}
+body.wide{max-width:none}  /* the Filter view uses the full width */
+body.wide #slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:8px;margin:8px 0}
+body.wide #slots .slot{margin:0}
 h2{margin:14px 0 6px}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
 .row *{box-sizing:border-box}
@@ -314,9 +317,11 @@ document.addEventListener("focusout",function(){if(late&&!down)setTimeout(draw,0
 function chan(){return (view.ch=="bus"?st.buses:st.outs)[view.idx];}
 function openF(ch,i){view={ch:ch,idx:i};cf=null;cseq++;csig="";late=false;ferr([]);  // drop replies for the previous Channel
   document.getElementById("main").style.display="none";document.getElementById("flt").style.display="";
+  document.body.className="wide";
   document.getElementById("fexport").href="/matrix/filterfile?ch="+ch+"&idx="+i;  // Filter file export
   drawF();}
-function closeF(){view=null;late=false;
+onresize=function(){if(view)plot();};  // the Filter view follows the window width
+function closeF(){view=null;late=false;document.body.className="";
   document.getElementById("main").style.display="";document.getElementById("flt").style.display="none";draw();}
 // Filter file import replaces the open Channel's Filter row. The firmware checks the file and
 // answers with the new state or every error with its line number; edits wait like during an import.
@@ -426,7 +431,9 @@ function mag(f){
   return db;
 }
 function plot(){
-  var cv=document.getElementById("plot"),g=cv.getContext("2d"),W=cv.width,H=cv.height,R=24;
+  var cv=document.getElementById("plot");
+  if(cv.clientWidth&&cv.width!=cv.clientWidth)cv.width=cv.clientWidth;  // draw at the shown width: no stretched labels
+  var g=cv.getContext("2d"),W=cv.width,H=cv.height,R=24;
   var X=function(f){return W*Math.log(f/20)/Math.log(1000);},Y=function(d){return H/2-H/2*Math.max(-R,Math.min(R,d))/R;};
   g.clearRect(0,0,W,H);g.strokeStyle="#404040";g.fillStyle="#909090";g.font="11px sans-serif";g.lineWidth=1;
   [100,1000,10000].forEach(function(f){g.beginPath();g.moveTo(X(f),0);g.lineTo(X(f),H);g.stroke();g.fillText(f>=1000?f/1000+"k":f,X(f)+2,H-2);});

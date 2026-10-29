@@ -15,6 +15,7 @@ let request;
 const context = {
   console,
   document: {
+    body: { className: "" },
     addEventListener() {},
     getElementById() { return { innerHTML: "", textContent: "" }; },
   },
@@ -34,6 +35,7 @@ vm.runInContext(script[1], context);
 
 const realCoeffs = context.coeffs;
 const realDraw = context.draw;
+const realPlot = context.plot;
 const realAbResult = context.abResult;
 
 async function main() {
@@ -135,6 +137,7 @@ async function main() {
   await exportImportTests();
   await filterFileTests();
   filterFileExportTests();
+  filterLayoutTests();
   await presetUsedTests();
   await presetNameTests();
   await presetTestTests();
@@ -476,6 +479,40 @@ function filterFileExportTests() {
   assert.strictEqual(element("fexport").href, "/matrix/filterfile?ch=bus&idx=0",
     "the link follows the open Channel");
   context.closeF();
+}
+
+// ---- Filter page layout: only the Filter view drops the 640 px page width (body class "wide");
+// the Slots sit in a grid of ~300 px cards. The Matrix page keeps its width after Back.
+function filterLayoutTests() {
+  const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert(/body\{[^}]*max-width:640px/.test(css), "the Matrix page is limited to 640 px");
+  assert(/body\.wide\{[^}]*max-width:none/.test(css), "body.wide lifts the 640 px limit");
+  assert(/body\.wide #slots\{[^}]*grid-template-columns:repeat\(auto-fill,minmax\(min\(300px,100%\),1fr\)\)/.test(css),
+    "the Slots fill ~300 px columns left to right and wrap");
+  context.document.getElementById = element;
+  context.st = sample();
+  context.coeffs = () => {};
+  const draw = context.draw;
+  context.draw = () => {};
+  const body = context.document.body;
+  body.className = "";
+  context.openF("out", 0);
+  assert.strictEqual(body.className, "wide", "the Filter view uses the full width");
+  context.openF("bus", 0);
+  assert.strictEqual(body.className, "wide");
+  // The plot draws at its shown width, so its labels are not stretched on a wide screen.
+  const g = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
+  const cv = { width: 600, height: 200, clientWidth: 1568, getContext: () => g };
+  const plot = context.plot, byId = context.document.getElementById;
+  context.plot = realPlot;
+  context.document.getElementById = (id) => (id == "plot" ? cv : byId(id));
+  context.plot();
+  assert.strictEqual(cv.width, 1568, "the plot canvas follows its shown width");
+  context.plot = plot;
+  context.document.getElementById = byId;
+  context.closeF();
+  assert.strictEqual(body.className, "", "Back restores the 640 px Matrix page");
+  context.draw = draw;
 }
 
 // ---- Autosave is the only save: Export/Import of a Preset file is the only manual save/load.
