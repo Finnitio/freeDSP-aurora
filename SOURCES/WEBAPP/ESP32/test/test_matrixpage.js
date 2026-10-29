@@ -1089,7 +1089,32 @@ async function presetNameBytes() {
          "the field cuts the name to 16 bytes while it is typed");
 }
 
+// HP/LP orders are named by slope (6 dB/oct x order), without the biquad count.
+function slopeNames() {
+  const bw = [1, 2, 3, 4, 5, 6, 7, 8].map((o) => context.cname({ t: "hp", d: "bw", o }));
+  assert.deepStrictEqual(bw, ["BW6", "BW12", "BW18", "BW24", "BW30", "BW36", "BW42", "BW48"]);
+  const lr = [2, 4, 8].map((o) => context.cname({ t: "lp", d: "lr", o }));
+  assert.deepStrictEqual(lr, ["LR12", "LR24", "LR48"]);
+  assert.strictEqual(context.cname({ t: "peq", c: 1 }), "PEQ");
+
+  context.st = { choices: [
+    { t: "hp", d: "bw", o: 2, c: 1 },
+    { t: "hp", d: "lr", o: 4, c: 2 },
+    { t: "hp", d: "bw", o: 8, c: 4 },
+    { t: "lp", d: "lr", o: 8, c: 4 },
+  ] };
+  const html = context.orderSel(0, { type: "hp", design: "lr", order: 4, avail: 2 });
+  const options = [...html.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)]
+    .map((m) => ({ text: m[2], disabled: /disabled/.test(m[1]), selected: /selected/.test(m[1]) }));
+  assert.deepStrictEqual(options, [
+    { text: "BW12", disabled: false, selected: false },
+    { text: "LR24", disabled: false, selected: true },
+    { text: "BW48", disabled: true, selected: false },
+  ], "only the HP choices, no (n) suffix, greyed out beyond the free budget");
+}
+
 stats();
+slopeNames();
 main().then(presetNameBytes).catch((error) => {
   console.error(error);
   process.exitCode = 1;
