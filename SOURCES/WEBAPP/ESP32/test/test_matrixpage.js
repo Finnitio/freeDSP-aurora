@@ -143,6 +143,7 @@ async function main() {
   await presetTestTests();
   evaluationTests();
   namingTests();
+  filterOnlyInputTests();
   console.log("matrix page tests passed");
 }
 
@@ -162,6 +163,37 @@ function namingTests() {
   for (const id of ["buslinks", "buses", "outlinks", "outs"])
     assert(!/\bBus/.test(visibleText(element(id).innerHTML)), id + " shows no Bus: " + element(id).innerHTML);
   assert(!/\bBus/.test(visibleText(main[1])), "the matrix page markup shows no Bus");
+}
+
+// ---- Input 3/4 (ADR 0007): filter-only rows show their name, the Input they follow and the
+// Filter button, but no Source, Mute or dB field; their Filter page has no gain block.
+function filterOnlyInputTests() {
+  context.document.getElementById = element;
+  context.document.activeElement = null;
+  context.draw = realDraw;
+  context.view = null;
+  context.st = sample();
+  context.st.buses.push({ name: "Mains L", after: 0, link: "", used: 0, budget: 10, free: 10, slots: [] });
+  context.draw();
+  const rows = element("buses").innerHTML.split("<div class='row'>").slice(1);
+  assert.strictEqual(rows.length, 2);
+  const in3 = rows[1];
+  assert(/value="Mains L"/.test(in3), in3);
+  assert(/after Input 1/.test(visibleText(in3)), "Input 3 says which Input it follows: " + in3);
+  assert(/openF\('bus',1\)/.test(in3) && />Filter</.test(in3), "Input 3 has the Filter button");
+  assert(!/source/.test(in3), "no Source dropdown");
+  assert(!/mute/i.test(in3.replace(/class='mute'/g, "")), "no Mute button: " + in3);
+  assert(!/>dB</.test(in3) && !/id='gbus1'/.test(in3), "no dB field");
+  assert(/source:/.test(rows[0]) && /Mute/.test(rows[0]) && />dB</.test(rows[0]), "Input 1 keeps them");
+
+  context.plot = () => {};
+  context.coeffs = () => {};
+  context.openF("bus", 1);
+  assert(!/Gain/.test(element("top").innerHTML) && !/gain/.test(element("top").innerHTML),
+    "the Filter page of Input 3 has no gain block: " + element("top").innerHTML);
+  context.cf = { fs: 48000, bq: [[0.5000000596046448, 0, 0, 0, 0]] };
+  assert(Math.abs(context.mag(1000) - -6.0205988778409525) < 1e-12, "the plot of Input 3 has no Channel gain");
+  context.view = null;
 }
 
 // ---- Commit: text fields send on Enter, Tab or click outside, never while typing.

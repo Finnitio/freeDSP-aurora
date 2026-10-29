@@ -217,7 +217,10 @@ void readPluginMeta( void )
         matrixMeta.busbiquad[ii] = jsonPluginMeta["busbiquad"][ii] | 0;
       for( int ii = 0; ii < matrixMeta.nout * matrixMeta.nbiquad; ii++ )
         matrixMeta.outbiquad[ii] = jsonPluginMeta["outbiquad"][ii] | 0;
-      for( int ii = 0; ii < matrixMeta.nbus; ii++ )
+      // Only the Input channels with a gain block have a busgain entry (and a Source and mute);
+      // the ones after them are filter-only (ADR 0007).
+      matrixMeta.nbusgain = min( (int)jsonPluginMeta["busgain"].size(), matrixMeta.nbus );
+      for( int ii = 0; ii < matrixMeta.nbusgain; ii++ )
         matrixMeta.busgain[ii] = jsonPluginMeta["busgain"][ii] | 0;
       for( int ii = 0; ii < matrixMeta.nout; ii++ )
       {

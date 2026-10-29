@@ -62,7 +62,7 @@ def test_state_has_what_the_page_reads(url):
     for key in ('preset', 'presetname', 'sources', 'routes', 'links', 'spdifout', 'spdifopts', 'types', 'choices',
                 'delaymax', 'buses', 'outs'):
         assert key in s
-    assert len(s['choices']) == 26 and len(s['buses']) == 2 and len(s['outs']) == 8
+    assert len(s['choices']) == 26 and len(s['buses']) == 4 and len(s['outs']) == 8
     out = s['outs'][0]
     for key in ('name', 'route', 'mute', 'gain', 'gainBypass', 'link', 'polarity', 'delayUs', 'delaySamples',
                 'delayMm', 'delayBypass', 'slots', 'budget', 'used', 'free'):
@@ -73,9 +73,30 @@ def test_state_has_what_the_page_reads(url):
 def test_names_say_input_and_output_channels(url):
     s = state(url)
     assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2']
-    assert [b['name'] for b in s['buses']] == ['Input 1', 'Input 2']
+    assert [b['name'] for b in s['buses']][:2] == ['Input 1', 'Input 2']
     status, body = call(url, '/matrix', {'linkGroup': 'bus', 'delay': True, 'preset': 0})
     assert status == 400 and 'Input channels have no delay link' in body
+
+
+def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
+    s = state(url)
+    assert s['nbus'] == 4 and [b['name'] for b in s['buses']] == ['Input 1', 'Input 2', 'Input 3', 'Input 4']
+    assert [b.get('after') for b in s['buses']] == [None, None, 0, 1]
+    for b in s['buses'][2:]:
+        assert not {'source', 'mute', 'gain', 'gainBypass'} & set(b)
+        assert {'name', 'link', 'slots', 'budget', 'used', 'free'} <= set(b)
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'mute': True}) == (400, 'Input 3 has no mute')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 3, 'source': 0}) == (400, 'Input 4 has no source')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'gain': -3}) == (400, 'Input 3 has no gain')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'slot': {'op': 'add'}, 'preset': 0})[0] == 200
+    assert state(url)['buses'][2]['used'] == 1
+    # a Preset holds their name and Slots only and switches back
+    call(url, '/preset', {'pre': 3})
+    assert state(url)['buses'][2]['used'] == 0
+    call(url, '/preset', {'pre': 0})
+    assert state(url)['buses'][2]['used'] == 1
+    exported = json.loads(call(url, '/preset.param')[1])
+    assert exported['v'] == 4 and set(exported['buses'][2]) == {'name', 'link', 'slots'}
 
 
 def test_patch_is_checked_like_the_firmware(url):

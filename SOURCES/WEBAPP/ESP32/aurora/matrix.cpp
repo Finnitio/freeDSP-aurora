@@ -222,7 +222,8 @@ void matrixInit( void )
   if( !isMatrixPlugin() )
     return;
   modelMutex = xSemaphoreCreateMutex();
-  model = new MatrixModel( port, matrixMeta.nbus, matrixMeta.nout, matrixMeta.nbiquad, matrixMeta.maxdly );
+  model = new MatrixModel( port, matrixMeta.nbus, matrixMeta.nout, matrixMeta.nbiquad, matrixMeta.maxdly,
+                           matrixMeta.nbusgain );
   masterVolume.val = readMasterVolumeFile();
   volumeSaver = new MasterVolumeSaver( masterVolume.val );
   for( uint8_t ii = 0; ii < NUMPRESETS; ii++ )  // no lock needed yet: nothing else uses the model

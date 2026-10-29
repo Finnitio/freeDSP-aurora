@@ -125,6 +125,31 @@ static void channelsAreNamedInputAndOutputChannels()
   assert(std::string(st["routes"][2].as<const char*>()) == "Input 1+2");
 }
 
+// ADR 0007: Input 3/4 continue after the Filter row of Input 1/2 and have no Source,
+// gain or mute; the plugin's busgain list has an entry only for Input 1/2.
+static void filterOnlyInputsRejectSourceGainAndMute()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  const char* rejected[] = {
+    "{\"ch\":\"bus\",\"idx\":2,\"source\":1}",
+    "{\"ch\":\"bus\",\"idx\":2,\"mute\":true}",
+    "{\"ch\":\"bus\",\"idx\":3,\"gain\":-3}",
+    "{\"ch\":\"bus\",\"idx\":3,\"gainBypass\":true}",
+    "{\"ch\":\"bus\",\"idx\":2,\"name\":\"Mains\",\"mute\":false}",
+  };
+  const std::string before = m.savePreset();
+  for (const char* p : rejected)
+    assert(!patch(m, p).empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":2,\"source\":1}") == "Input 3 has no source");
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"mute\":true}") == "Input 4 has no mute");
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"gain\":0}") == "Input 4 has no gain");
+  assert(m.savePreset() == before);
+  assert(port.w.empty() && port.bq.empty());
+  // Input 1/2 keep them
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"source\":2,\"mute\":true,\"gain\":-3}").empty());
+}
+
 static void freshModelIsTheBaseline()
 {
   FakePort port;
@@ -406,8 +431,8 @@ static void badPresetIsRejectedAndKeepsState()
   MatrixModel m(port, 2, 8);
   std::string good = m.savePreset();
   assert(!m.loadPreset("not json").empty());
-  assert(!m.loadPreset("{\"v\":4,\"buses\":[],\"outs\":[]}").empty());  // unknown version
-  assert(!m.loadPreset("{\"v\":1,\"buses\":[],\"outs\":[]}").empty());  // wrong counts
+  assert(!m.loadPreset("{\"v\":5,\"buses\":[],\"outs\":[]}").empty());  // unknown version
+  assert(!m.loadPreset("{\"v\":4,\"buses\":[],\"outs\":[]}").empty());  // wrong counts
   assert(m.savePreset() == good);
   assert(port.w.empty());
 }
@@ -1373,22 +1398,27 @@ static void slotRulesAreTheSameForEditsAndPresets()
   assert(!st["outs"][1]["slots"][0].containsKey("order"));
 }
 
-static void presetVersionIsBumpedAndOldOnesStillLoad()
+// Version 4 has Input 3/4. There are no older matrix Presets to keep: an older version is
+// rejected, and the firmware falls back to the Baseline as for an unreadable Preset.
+static void presetVersionIsBumpedAndOlderOnesAreRejected()
 {
   FakePort port;
   MatrixModel a(port, 2, 8, 4);
   addSlot(a, "\"type\":\"peq\"");
   std::string saved = a.savePreset();
-  assert(saved.find("\"v\":3") != std::string::npos);
-  std::string v1 = saved;
-  v1.replace(v1.find("\"v\":3"), 5, "\"v\":1");
+  assert(saved.find("\"v\":4") != std::string::npos);
   FakePort port2;
   MatrixModel b(port2, 2, 8, 4);
-  assert(b.loadPreset(v1).empty());
+  assert(b.loadPreset(saved).empty());
   assert(b.savePreset() == saved);
-  std::string v4 = saved;
-  v4.replace(v4.find("\"v\":3"), 5, "\"v\":4");
-  assert(!b.loadPreset(v4).empty());
+  const std::string loaded = saved;
+  for (const char* v : { "\"v\":1", "\"v\":3", "\"v\":5" })
+  {
+    std::string other = saved;
+    other.replace(other.find("\"v\":4"), 5, v);
+    assert(b.loadPreset(other) == "unknown preset version");
+  }
+  assert(b.savePreset() == loaded);
 }
 
 static std::vector<Write> only(const FakePort& port, char type)
@@ -1768,11 +1798,11 @@ static void linkGroupEditsAreAddressedAsLinkGroups()
   assert(stateOf(m)["links"]["outs"][1]["gain"] == false);
 }
 
-// Presets saved before the Link group request was renamed (format v3) keep their
-// Link groups, memberships and linked aspects. Fixture written by commit 7930f62.
-static void v3PresetKeepsLinkGroupsAndLinkedAspects()
+// A Preset keeps its Link groups, memberships and linked aspects. Fixture written by commit
+// 7930f62 (then format v3).
+static void presetKeepsLinkGroupsAndLinkedAspects()
 {
-  const char* v3 = R"({"v":3,"spdif":0,"links":{"bus":{"mute":false,"filters":true,"gain":false},"outs":[{"mute":true,"filters":false,"gain":true,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":true}]},"buses":[{"name":"Bus 1","source":0,"mute":false,"gain":0,"gainBypass":false,"link":"bus","slots":[]},{"name":"Bus 2","source":1,"mute":false,"gain":0,"gainBypass":false,"link":"bus","slots":[]}],"outs":[{"name":"Output 1","route":0,"mute":false,"gain":-3,"gainBypass":false,"link":"A","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 2","route":1,"mute":false,"gain":-3,"gainBypass":false,"link":"A","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 3","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 4","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 5","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"D","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 6","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 7","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 8","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]}]})";
+  const char* v3 = R"({"v":4,"spdif":0,"links":{"bus":{"mute":false,"filters":true,"gain":false},"outs":[{"mute":true,"filters":false,"gain":true,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":false},{"mute":false,"filters":false,"gain":false,"delay":true}]},"buses":[{"name":"Bus 1","source":0,"mute":false,"gain":0,"gainBypass":false,"link":"bus","slots":[]},{"name":"Bus 2","source":1,"mute":false,"gain":0,"gainBypass":false,"link":"bus","slots":[]}],"outs":[{"name":"Output 1","route":0,"mute":false,"gain":-3,"gainBypass":false,"link":"A","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 2","route":1,"mute":false,"gain":-3,"gainBypass":false,"link":"A","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 3","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 4","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 5","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"D","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 6","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 7","route":0,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]},{"name":"Output 8","route":1,"mute":true,"gain":0,"gainBypass":false,"link":"","polarity":false,"delaySamples":0,"delayBypass":false,"slots":[]}]})";
   FakePort port;
   MatrixModel m(port, 2, 8, 4);
   assert(m.loadPreset(v3).empty());
@@ -2095,7 +2125,7 @@ static void failedPresetSwitchWritesNothing()
   const std::string before = m.savePreset();
   port.log.clear();
   assert(!m.switchPreset("not json").empty());
-  assert(!m.switchPreset("{\"v\":3,\"buses\":[],\"outs\":[]}").empty());
+  assert(!m.switchPreset("{\"v\":4,\"buses\":[],\"outs\":[]}").empty());
   assert(port.log.empty() && m.savePreset() == before && m.dirty());
 }
 
@@ -2150,7 +2180,7 @@ static void invalidImportIsRejectedWithoutChangingState()
   m.markSaved();
   const std::string before = m.savePreset();
   port.log.clear();
-  const char* bad[] = { "not json", "{\"v\":1,\"buses\":[],\"outs\":[]}", "{\"v\":99}", "" };
+  const char* bad[] = { "not json", "{\"v\":4,\"buses\":[],\"outs\":[]}", "{\"v\":99}", "" };
   for (const char* json : bad)
   {
     const MatrixEditResult r = m.importPreset(json, 0, 5000);
@@ -2328,10 +2358,10 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
 {
   const int nbiquad = 30;  // MAX_MATRIX_BIQUAD
   FakePort port;
-  MatrixModel full(port, 2, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES);
+  MatrixModel full(port, 4, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES, 2);  // the matrix plugin
   full.setAddOn(kMuxSpdif2);
   char json[256];
-  for (int b = 0; b < 2; b++)
+  for (int b = 0; b < 4; b++)
     for (int k = 0; k < nbiquad; k++)
     {
       snprintf(json, sizeof(json), "{\"ch\":\"bus\",\"idx\":%d,\"slot\":{\"op\":\"add\",\"freq\":%d,\"q\":1.5,\"gain\":-3}}", b, 100 + k);
@@ -2349,17 +2379,18 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
   }
   const std::string file = full.savePreset();
   FakePort port2;
-  MatrixModel m(port2, 2, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES);
+  MatrixModel m(port2, 4, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES, 2);
   assert(m.importPreset(file, 0, 0).ok());
   assert(m.savePreset() == file);
 
-  // a hand-written version 1 file with the shortest keys and every Slot taken loads too
+  // a hand-written file with the shortest keys and every Slot taken loads too
   std::string slots;
   for (int k = 0; k < nbiquad; k++)
     slots += std::string(k ? "," : "") + "{\"freq\":1e3,\"q\":1,\"gain\":0,\"bypass\":true}";
-  std::string terse = "{\"v\":1,\"buses\":[";
-  for (int b = 0; b < 2; b++)
-    terse += std::string(b ? "," : "") + "{\"name\":\"\",\"mute\":true,\"gain\":0,\"source\":0,\"slots\":[" + slots + "]}";
+  std::string terse = "{\"v\":4,\"buses\":[";
+  for (int b = 0; b < 4; b++)
+    terse += std::string(b ? "," : "") + "{\"name\":\"\"," + (b < 2 ? "\"mute\":true,\"gain\":0,\"source\":0," : "")
+             + "\"slots\":[" + slots + "]}";
   terse += "],\"outs\":[";
   for (int o = 0; o < 8; o++)
     terse += std::string(o ? "," : "") + "{\"name\":\"\",\"mute\":true,\"gain\":0,\"route\":0,\"slots\":[" + slots + "]}";
@@ -2367,13 +2398,147 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
   assert(m.importPreset(terse, 0, 0).ok());
 
   // the same size, but far more JSON values than any valid Preset: refused, not retried bigger
-  std::string bloated = "{\"v\":3,\"x\":[";
+  std::string bloated = "{\"v\":4,\"x\":[";
   while (bloated.size() < file.size()) bloated += "0,";
   bloated += "0]}";
   const std::string before = m.savePreset();
   const MatrixEditResult r = m.importPreset(bloated, 0, 0);
   assert(r.status == MATRIX_EDIT_BAD_REQUEST && r.reason == "preset is too large");
   assert(m.savePreset() == before);
+}
+
+// The page shows Input 3/4 with "after Input 1/2" and without Source, mute and gain.
+static void filterOnlyInputsReportTheInputTheyFollow()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  DynamicJsonDocument st = stateOf(m);
+  assert(st["nbus"] == 4 && st["buses"].size() == 4);
+  assert(std::string(st["buses"][2]["name"].as<const char*>()) == "Input 3");
+  assert(st["buses"][2]["after"] == 0 && st["buses"][3]["after"] == 1);
+  for (int b = 2; b < 4; b++)
+  {
+    assert(!st["buses"][b].containsKey("source") && !st["buses"][b].containsKey("mute"));
+    assert(!st["buses"][b].containsKey("gain") && !st["buses"][b].containsKey("gainBypass"));
+    assert(st["buses"][b]["budget"] == 4);
+  }
+  assert(!st["buses"][0].containsKey("after") && st["buses"][1]["source"] == 1);
+}
+
+// Their DSP blocks are only biquads: the Baseline writes no gain or Source for them.
+static void baselineWritesOnlyBiquadsForFilterOnlyInputs()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  m.writeBaseline();
+  // 2 x (source + gain) + 8 x (route + gain + polarity + delay) + SPDIF out
+  assert(port.w.size() == 4 + 32 + 1);
+  for (size_t i = 0; i < port.w.size(); i++)
+    if (port.w[i].type == 's' || (port.w[i].type == 'g' && port.w[i].kind == MATRIX_BUS))
+      assert(port.w[i].idx < 2);
+  int bq[4] = { 0, 0, 0, 0 };
+  for (size_t i = 0; i < port.bq.size(); i++)
+    if (port.bq[i].kind == MATRIX_BUS) bq[port.bq[i].idx]++;
+  assert(bq[0] == 4 && bq[1] == 4 && bq[2] == 4 && bq[3] == 4);
+}
+
+// Slots on Input 3 write its biquads; it has no gain block to ramp.
+static void filterOnlyInputSlotsWriteBiquadsWithoutAGainRamp()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  assert(addSlot(m, "\"type\":\"peq\",\"freq\":100,\"gain\":3", "bus", 2).empty());
+  assert(port.w.empty());
+  assert(port.bq.size() == 1 && port.bq[0].kind == MATRIX_BUS && port.bq[0].idx == 2);
+  port.bq.clear();
+  assert(setSlot(m, 0, "\"type\":\"hp\",\"design\":\"lr\",\"order\":4,\"freq\":80", "bus", 2).empty());
+  assert(port.w.empty() && port.bq.size() == 2);
+  assert(stateOf(m)["buses"][2]["used"] == 2);
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"name\":\"Mains R\"}").empty());
+  assert(std::string(stateOf(m)["buses"][3]["name"].as<const char*>()) == "Mains R");
+}
+
+// A Preset holds only the name and Slots of Input 3/4, and loading one writes no gain or
+// Source for them.
+static void presetOfFilterOnlyInputsHoldsNameAndSlotsOnly()
+{
+  FakePort port;
+  MatrixModel a(port, 4, 8, 4, 0, 2);
+  assert(patch(a, "{\"ch\":\"bus\",\"idx\":2,\"name\":\"Mains L\"}").empty());
+  assert(addSlot(a, "\"type\":\"peq\",\"freq\":100,\"gain\":3", "bus", 2).empty());
+  assert(patch(a, "{\"ch\":\"bus\",\"idx\":0,\"source\":2,\"gain\":-3}").empty());
+  const std::string saved = a.savePreset();
+
+  DynamicJsonDocument doc(16384);
+  assert(!deserializeJson(doc, saved));
+  JsonObject in3 = doc["buses"][2];
+  assert(std::string(in3["name"].as<const char*>()) == "Mains L" && in3["slots"].size() == 1);
+  assert(!in3.containsKey("source") && !in3.containsKey("mute") && !in3.containsKey("gain"));
+  assert(!in3.containsKey("gainBypass") && !in3.containsKey("after"));
+
+  FakePort port2;
+  MatrixModel b(port2, 4, 8, 4, 0, 2);
+  MatrixRampSet ramp;
+  assert(b.loadPreset(saved, &ramp).empty());
+  assert(b.savePreset() == saved);
+  for (size_t i = 0; i < port2.w.size(); i++)
+    if (port2.w[i].type == 's' || (port2.w[i].type == 'g' && port2.w[i].kind == MATRIX_BUS))
+      assert(port2.w[i].idx == 0);
+  assert(!rampHas(ramp, MATRIX_BUS, 2) && rampHas(ramp, MATRIX_BUS, 0));
+  int bq2 = 0;
+  for (size_t i = 0; i < port2.bq.size(); i++)
+    if (port2.bq[i].kind == MATRIX_BUS && port2.bq[i].idx == 2) bq2++;
+  assert(bq2 == 1);
+
+  // a Preset switch back to the Baseline ramps Input 1 only
+  port2.w.clear();
+  b.switchToDefaults();
+  for (size_t i = 0; i < port2.w.size(); i++)
+    if (port2.w[i].type == 'g' && port2.w[i].kind == MATRIX_BUS)
+      assert(port2.w[i].idx == 0);
+
+  // a file that gives Input 3 a gain, mute or Source is not one of ours
+  const char* keys[] = { "\"gain\":0,", "\"mute\":false,", "\"source\":0,", "\"gainBypass\":false," };
+  for (const char* k : keys)
+  {
+    std::string bad = saved;
+    bad.insert(bad.find("{\"name\":\"Mains L\"") + 1, k);
+    assert(b.loadPreset(bad) == "Input 3 has no gain, mute or Source");
+  }
+}
+
+// The Inputs' Link group shares only the filters with Input 3/4: they have no mute or gain to
+// take over or to hand on.
+static void linkGroupSharesOnlyFiltersWithFilterOnlyInputs()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  assert(patch(m, "{\"linkGroup\":\"bus\",\"mute\":true,\"gain\":true,\"filters\":true}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"mute\":true,\"gain\":-6}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":2,\"link\":\"bus\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"link\":\"bus\"}").empty());  // Input 3 is the first member
+  DynamicJsonDocument st = stateOf(m);
+  assert(st["buses"][0]["mute"] == true && st["buses"][0]["gain"] == -6);
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"link\":\"bus\"}").empty());  // takes Input 1's mute and gain
+  st = stateOf(m);
+  assert(st["buses"][1]["mute"] == true && st["buses"][1]["gain"] == -6);
+
+  port.w.clear(); port.bq.clear();
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"mute\":false,\"gain\":-3}").empty());
+  for (size_t i = 0; i < port.w.size(); i++)
+    assert(!(port.w[i].type == 'g' && port.w[i].kind == MATRIX_BUS && port.w[i].idx >= 2));
+  assert(addSlot(m, "\"type\":\"peq\",\"freq\":100,\"gain\":3", "bus", 0).empty());
+  st = stateOf(m);
+  assert(st["buses"][2]["slots"].size() == 1 && st["buses"][1]["slots"].size() == 1);
+  assert(!st["buses"][2].containsKey("mute") && !st["buses"][2].containsKey("gain"));
+
+  // linking mute afresh takes Input 1's, not Input 3's (the first member)
+  assert(patch(m, "{\"linkGroup\":\"bus\",\"mute\":false}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"mute\":false}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"mute\":true}").empty());
+  assert(patch(m, "{\"linkGroup\":\"bus\",\"mute\":true}").empty());
+  st = stateOf(m);
+  assert(st["buses"][0]["mute"] == true && st["buses"][1]["mute"] == true);
 }
 
 static void channelKindNamesOnlyBusAndOut()
@@ -2403,7 +2568,7 @@ int main()
   enablingAnAspectMakesExistingMembersConsistent();
   linkGroupsRoundTripAndUndoTogether();
   linkGroupEditsAreAddressedAsLinkGroups();
-  v3PresetKeepsLinkGroupsAndLinkedAspects();
+  presetKeepsLinkGroupsAndLinkedAspects();
   delayMicrosecondsRoundToSamples();
   delayBoundaryIs40ms();
   delayLimitFollowsThePlugin();
@@ -2444,13 +2609,19 @@ int main()
   garbageDesignAndOrderAreNeverStored();
   presetSlotFieldsAreTypeChecked();
   slotRulesAreTheSameForEditsAndPresets();
-  presetVersionIsBumpedAndOldOnesStillLoad();
+  presetVersionIsBumpedAndOlderOnesAreRejected();
   undoRestoresTheLastAcceptedPatch();
   spdifOutDefaultsAndPairs();
   spdifOutEmitsLeftAndRightMuxWrites();
   spdifOutRejectsOddPairsAndUndoes();
   spdifOutSurvivesPresetRoundTrip();
   freshModelIsTheBaseline();
+  filterOnlyInputsRejectSourceGainAndMute();
+  filterOnlyInputsReportTheInputTheyFollow();
+  baselineWritesOnlyBiquadsForFilterOnlyInputs();
+  filterOnlyInputSlotsWriteBiquadsWithoutAGainRamp();
+  presetOfFilterOnlyInputsHoldsNameAndSlotsOnly();
+  linkGroupSharesOnlyFiltersWithFilterOnlyInputs();
   applyAllEmitsFullWriteSet();
   writeBaselineWritesTheWholeBaseline();
   muteAndGainWrites();

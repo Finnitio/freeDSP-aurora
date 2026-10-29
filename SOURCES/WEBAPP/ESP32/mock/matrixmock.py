@@ -162,8 +162,10 @@ class EditError(Exception):
 # ---- The matrix model
 
 class Matrix:
-    def __init__(self, nbus=2, nout=8, nbiquad=10, maxdly=MAX_DELAY):
+    def __init__(self, nbus=4, nout=8, nbiquad=10, maxdly=MAX_DELAY, nbusgain=2):
+        # Input channels from nbusgain on are filter-only: no Source, gain or mute (ADR 0007)
         self.nbus, self.nout, self.nbiquad = nbus, nout, nbiquad
+        self.nbusgain = min(nbusgain, nbus)
         self.maxdly = maxdly if 0 < maxdly < MAX_DELAY else MAX_DELAY
         self.preset = 0
         self.files = [None] * NUMPRESETS  # per Preset slot its stored Preset (savePreset()), None = no file
@@ -177,14 +179,25 @@ class Matrix:
         self.out_links = [{'mute': False, 'filters': False, 'gain': False, 'delay': False} for _ in range(OUT_LINKS)]
         ch = {'mute': False, 'gain': 0.0, 'gainBypass': False, 'polarity': False, 'delay': 0, 'delayBypass': False,
               'link': -1, 'slots': []}
-        self.buses = [dict(copy.deepcopy(ch), name='Input %d' % (b + 1), sel=source_code(b)) for b in range(self.nbus)]
+        self.buses = [dict(copy.deepcopy(ch), name='Input %d' % (b + 1), sel=source_code(b) if b < self.nbusgain else 0)
+                      for b in range(self.nbus)]
         self.outs = [dict(copy.deepcopy(ch), name='Output %d' % (o + 1), sel=0, mute=True) for o in range(self.nout)]
 
     # -- JSON as the firmware sends it
 
+    def filter_only(self, is_bus, idx):
+        return is_bus and idx >= self.nbusgain
+
     def channel_json(self, c, is_bus, limits):
-        o = {'name': c['name'], 'source' if is_bus else 'route': c['sel'], 'mute': c['mute'], 'gain': c['gain'],
-             'gainBypass': c['gainBypass'], 'link': self.link_id(c['link'], is_bus)}
+        idx = next(i for i, x in enumerate(self.buses if is_bus else self.outs) if x is c)
+        if self.filter_only(is_bus, idx):  # name and Slots; the state says which Input it follows
+            o = {'name': c['name']}
+            if limits:
+                o['after'] = (idx - self.nbusgain) % self.nbusgain
+            o['link'] = self.link_id(c['link'], is_bus)
+        else:
+            o = {'name': c['name'], 'source' if is_bus else 'route': c['sel'], 'mute': c['mute'], 'gain': c['gain'],
+                 'gainBypass': c['gainBypass'], 'link': self.link_id(c['link'], is_bus)}
         if not is_bus:
             o.update(polarity=c['polarity'], delaySamples=c['delay'], delayBypass=c['delayBypass'])
             if limits:
@@ -229,7 +242,7 @@ class Matrix:
         }
 
     def save_preset(self):
-        doc = {'v': 3}
+        doc = {'v': 4}
         if self.name:
             doc['name'] = self.name
         doc.update(spdif=self.spdif, links={'bus': dict(self.bus_link), 'outs': copy.deepcopy(self.out_links)},
@@ -295,6 +308,10 @@ class Matrix:
         lst = self.buses if is_bus else self.outs
         if not 0 <= idx < len(lst):
             raise EditError('no such channel')
+        if self.filter_only(is_bus, idx):
+            for key in ('source', 'mute', 'gain', 'gainBypass'):
+                if key in patch:
+                    raise EditError('Input %d has no %s' % (idx + 1, key))
         nxt = copy.deepcopy(lst[idx])
         prev_link = nxt['link']
         changed = set()  # of mute, gain, delay, filters
@@ -367,23 +384,33 @@ class Matrix:
             else:
                 raise EditError('unknown field ' + key)
 
-        # A joining Channel takes the linked aspects from the Link group's first other member.
+        # A joining Channel takes the linked aspects from the Link group's first other member;
+        # mute, gain and delay from the first one that has them (Input 3/4 share filters only).
         if nxt['link'] >= 0 and nxt['link'] != prev_link:
             linked = self.bus_link if is_bus else self.out_links[nxt['link']]
-            for i, other in enumerate(lst):
-                if i == idx or other['link'] != nxt['link']:
-                    continue
-                for aspect in ('mute', 'gain', 'delay', 'filters'):
-                    if linked.get(aspect) and aspect in changed:
-                        raise EditError('a Channel joining a Link group takes over its linked ' + aspect)
-                self.copy_linked(linked, other, nxt, ('mute', 'gain', 'delay', 'filters'))
-                break
+            others = [i for i in range(len(lst)) if i != idx and lst[i]['link'] == nxt['link']]
+            with_gain = [i for i in others if not self.filter_only(is_bus, i)]
+            sources = {'filters': others[:1]}
+            for aspect in ('mute', 'gain', 'delay'):
+                sources[aspect] = [] if self.filter_only(is_bus, idx) else with_gain[:1]
+            for aspect in ('mute', 'gain', 'delay', 'filters'):
+                if sources[aspect] and linked.get(aspect) and aspect in changed:
+                    raise EditError('a Channel joining a Link group takes over its linked ' + aspect)
+            for aspect, src in sources.items():
+                if src:
+                    self.copy_linked(linked, lst[src[0]], nxt, (aspect,))
         lst[idx] = nxt
         if nxt['link'] >= 0:
             linked = self.bus_link if is_bus else self.out_links[nxt['link']]
             for i, other in enumerate(lst):
                 if i != idx and other['link'] == nxt['link']:
-                    self.copy_linked(linked, nxt, other, changed)
+                    self.copy_linked(linked, nxt, other, self.shared(is_bus, idx, i, changed))
+
+    def shared(self, is_bus, i, j, aspects):
+        """The aspects two Channels can share: filters only if either is filter-only."""
+        if self.filter_only(is_bus, i) or self.filter_only(is_bus, j):
+            return [a for a in aspects if a == 'filters']
+        return aspects
 
     @staticmethod
     def copy_linked(linked, src, dst, aspects):
@@ -439,12 +466,16 @@ class Matrix:
             self.bus_link = nxt
         else:
             self.out_links[g] = nxt
-        # When an aspect becomes linked, the first member supplies its value.
+        # When an aspect becomes linked, the first member supplies its value; mute, gain and
+        # delay the first member that has them.
         lst = self.buses if is_bus else self.outs
-        members = [c for c in lst if c['link'] == g]
+        members = [i for i in range(len(lst)) if lst[i]['link'] == g]
+        with_gain = [i for i in members if not self.filter_only(is_bus, i)]
         newly = [a for a in ('mute', 'gain', 'delay', 'filters') if nxt.get(a) and not old.get(a)]
-        for c in members[1:]:
-            self.copy_linked(nxt, members[0], c, newly)
+        for i in members[1:]:
+            self.copy_linked(nxt, lst[members[0]], lst[i], [a for a in newly if a == 'filters'])
+        for i in with_gain[1:]:
+            self.copy_linked(nxt, lst[with_gain[0]], lst[i], [a for a in newly if a != 'filters'])
 
     def apply_slot(self, op, c):
         name = op.get('op')

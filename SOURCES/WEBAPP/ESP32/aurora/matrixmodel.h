@@ -7,8 +7,9 @@
 #include <ArduinoJson.h>
 #include "matrixlimits.h"
 
-/*! State and rules of the matrix plugin: two Buses (each with a Source), eight
- *  Outputs (each routed to Bus 1, Bus 2 or Bus 1+2), per Channel name, mute and
+/*! State and rules of the matrix plugin: up to four Input channels (Input 1/2 each with a
+ *  Source, gain and mute; Input 3/4 filter-only, after the Filter row of Input 1/2, ADR 0007),
+ *  eight Outputs (each routed to Input 1, Input 2 or Input 1+2), per Channel name, mute and
  *  gain. No Arduino or I2C dependencies: every change to the DSP goes through the
  *  injected MatrixPort, so the model is tested on the host with a fake port.
  */
@@ -64,7 +65,7 @@ struct MatrixCoef
   float a[3], b[3];
 };
 
-#define MATRIX_MAX_BUS 2
+#define MATRIX_MAX_BUS 4
 #define MATRIX_MAX_OUT 8
 #define MATRIX_OUT_LINKS 4  // Output Link groups A..D
 #define MATRIX_MAX_DELAY_SAMPLES 1920  // 40 ms at 48 kHz
@@ -116,8 +117,11 @@ class MatrixModel
 public:
   /*! Starts with the Baseline (no writes): no Slots, 0 dB, Buses unmuted on
    *  Bus 1 = Analog 1 and Bus 2 = Analog 2, all Outputs muted and routed from Bus 1. maxDelay: the plugin's
-   *  Output delay limit in samples (0 = unknown), capped at MATRIX_MAX_DELAY_SAMPLES. */
-  MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad = 0, int maxDelay = 0 );
+   *  Output delay limit in samples (0 = unknown), capped at MATRIX_MAX_DELAY_SAMPLES.
+   *  nbusGain: the Input channels with a gain block (the plugin's busgain entries), which also
+   *  select a Source and mute; the Input channels after them are filter-only, Input nbusGain + k
+   *  following Input k (ADR 0007). -1 = all. */
+  MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad = 0, int maxDelay = 0, int nbusGain = -1 );
 
   /*! Applies a patch {"ch":"bus"|"out","idx":n, name, mute, gain, link, source (Bus), route (Output),
    *  gainBypass, and on Outputs only polarity (bool), delayUs (rounded to whole samples, max 40 ms)
@@ -137,6 +141,8 @@ public:
    *  Slots sit on the Channel's biquads in the order added, each taking cost() of them: Butterworth
    *  order n = ceil(n/2), Linkwitz-Riley order n = n/2, everything else 1. An add or a type/order
    *  change that would exceed the budget is rejected.
+   *  A filter-only Input channel (index >= nbusGain) takes name, link, slot and slots only; source,
+   *  mute, gain and gainBypass are rejected. It shares only the filters of its Link group.
    *  An optional "preset" field names the Preset the patch was made against; if it is not
    *  the active one, or a Preset switch is in progress, the patch is a conflict.
    *  A rejected patch changes nothing. */
@@ -164,7 +170,8 @@ public:
    *  the writes could not be queued. A second call does nothing. */
   void undo( void );
 
-  /*! Full state for the web page (Channels plus the selectable lists). */
+  /*! Full state for the web page (Channels plus the selectable lists). A filter-only Input channel
+   *  has "after" (the index of the Input channel it follows) and no source, mute, gain or gainBypass. */
   std::string stateJson( void ) const;
 
   /*! Coefficients of a Channel's active (not bypassed) biquads for the plot:
@@ -185,7 +192,10 @@ public:
    *  write of a Channel in the ramp set (if its gain differs) comes after all other
    *  writes. ramp (optional) receives the ramp set: every Channel with a filter,
    *  Source or route difference. On failure nothing is written and the model and
-   *  ramp are untouched. */
+   *  ramp are untouched. A filter-only Input channel holds only name, link and Slots: it
+   *  writes no gain or Source and is never in the ramp set (it has no gain block to ramp).
+   *  Only the current version loads; an older one is rejected (the caller falls back to
+   *  the Baseline). */
   std::string savePreset( void ) const;
   std::string loadPreset( const std::string& json, MatrixRampSet* ramp = NULL );
 
@@ -317,11 +327,17 @@ private:
   void applyParsed( const ParsedPreset& p, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn );
   size_t presetDocCapacity( void ) const;
   void resetTo( MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn = NULL );
-  void putChannel( JsonArray arr, const Channel& c, const char* selKey, bool withLimits ) const;
-  std::string readChannel( JsonObject o, bool isBus, Channel& c ) const;
+  /*! after >= 0: a filter-only Input channel following Input after + 1; it has no Source, mute or gain. */
+  void putChannel( JsonArray arr, const Channel& c, const char* selKey, bool withLimits, int after = -1 ) const;
+  std::string readChannel( JsonObject o, MatrixChannelKind kind, int idx, Channel& c ) const;
 
   MatrixPort& port_;
   int nbus_, nout_, nbiquad_;
+  int nbusGain_;  // Input channels with Source, gain and mute; the rest are filter-only
+  /*! True if the Channel has a gain block (and so mute and, on Inputs, a Source). */
+  bool hasGain( MatrixChannelKind kind, int idx ) const { return kind == MATRIX_OUT || idx < nbusGain_; }
+  /*! The Input channel a filter-only Input channel follows (ADR 0007), -1 for one with a gain block. */
+  int followed( int bus ) const { return bus < nbusGain_ || nbusGain_ == 0 ? -1 : ( bus - nbusGain_ ) % nbusGain_; }
   int maxDelay_;  // samples: the plugin's maxdly, at most MATRIX_MAX_DELAY_SAMPLES
   Channel bus_[MATRIX_MAX_BUS];
   Channel out_[MATRIX_MAX_OUT];
