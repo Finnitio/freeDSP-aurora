@@ -9,7 +9,7 @@
 
 /*! State and rules of the matrix plugin: up to four Input channels (Input 1/2 each with a
  *  Source, gain and mute; Input 3/4 filter-only, after the Filter row of Input 1/2, ADR 0007),
- *  eight Outputs (each routed to Input 1, Input 2, Input 1+2, Input 3 or Input 4), per Channel name, mute and
+ *  eight Output channels (each routed to Input 1, Input 2, Input 1+2, Input 3 or Input 4), per Channel name, mute and
  *  gain. No Arduino or I2C dependencies: every change to the DSP goes through the
  *  injected MatrixPort, so the model is tested on the host with a fake port.
  */
@@ -135,7 +135,7 @@ public:
    *  following Input k (ADR 0007). -1 = all. */
   MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad = 0, int maxDelay = 0, int nbusGain = -1 );
 
-  /*! Applies a patch {"ch":"bus"|"out","idx":n, name, mute, gain, source (Bus), route (Output),
+  /*! Applies a patch {"ch":"bus"|"out","idx":n, name, mute, gain, source (Input channel), route (Output channel),
    *  gainBypass, and on Outputs only polarity (bool), delayUs (rounded to whole samples, max 40 ms)
    *  and delayBypass,
    *  slot: {"op":"add", type, design, order, freq, q, gain, slope} | {"op":"del","i"} | {"op":"set","i", the same, bypass},
@@ -162,7 +162,7 @@ public:
    *  change that would exceed the budget is rejected.
    *  A filter-only Input channel (index >= nbusGain) takes name, slot and slots only; source,
    *  mute, gain and gainBypass are rejected. Its only Links cell is Filters (the others are "n/a").
-   *  Having no gain block, a biquad rewrite on it ramps the audible Outputs routed from it.
+   *  Having no gain block, a biquad rewrite on it ramps the audible Output channels routed from it.
    *  route: 0 = Input 1, 1 = Input 2, 2 = Input 1+2, then 3 = Input 3, 4 = Input 4 (as many as
    *  there are Input channels).
    *  An optional "preset" field names the Preset the patch was made against; if it is not

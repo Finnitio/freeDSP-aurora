@@ -129,7 +129,7 @@ def test_patch_is_checked_like_the_firmware(url):
     assert state(url)['outs'][1]['gain'] == -6.5
     assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'gain': 13, 'preset': 0}) == (400, 'gain out of range')
     assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'gain': 0, 'preset': 2})[0] == 409
-    assert call(url, '/matrix', {'ch': 'bus', 'idx': 0, 'polarity': True}) == (400, 'buses have no polarity')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 0, 'polarity': True}) == (400, 'Input channels have no polarity')
     assert call(url, '/matrix', {'ch': 'out', 'idx': 1, 'name': 'ääääääääX'}) == (400, 'name too long')
 
 

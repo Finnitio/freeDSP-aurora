@@ -12,7 +12,7 @@
  *  costly check runs outside the model lock, and the export. */
 
 /*! Step 1: parses and verifies text against the limits of Channel ch ("bus" or "out") idx: no
- *  delay or polarity on a Bus, gain 0 dB only on a filter-only Input channel, the Biquad budget,
+ *  delay or polarity on an Input channel, gain 0 dB only on a filter-only Input channel, the Biquad budget,
  *  the Plugin's delay limit. Needs no lock: it reads only
  *  limits fixed at construction. MATRIX_EDIT_OK, or MATRIX_EDIT_BAD_REQUEST with the errors. */
 MatrixEditStatus parseFilterFileFor( const MatrixModel& model, const char* ch, int idx, const char* text, size_t len,

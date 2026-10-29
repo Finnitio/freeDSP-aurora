@@ -515,7 +515,7 @@ double MatrixModel::linear( const Channel& c ) const
   return c.mute ? 0.0 : c.gainBypass ? 1.0 : pow( 10.0, c.gain / 20.0 );
 }
 
-/*! Channel n (Buses first, then Outputs) before and now. */
+/*! Channel n (Input channels first, then Output channels) before and now. */
 MatrixModel::ChannelDiff MatrixModel::diffAt( const Snapshot& before, int n ) const
 {
   if( n < nbus_ )
@@ -538,11 +538,12 @@ void MatrixModel::writeBlocks( const ChannelDiff& d )
   }
 }
 
-/*! The Channels (Buses first, then Outputs) whose gain ramps around the difference to the
- *  snapshot: a Channel with a gain block that switches its route or Source or rewrites any
- *  biquad, and an Output routed (before or now) from a filter-only Input channel that rewrites
- *  any biquad. That Input channel has no gain block to ramp (ADR 0007); ramping the Input it
- *  follows would also silence the Outputs routed from that one, which don't get its filters. */
+/*! The Channels (Input channels first, then Output channels) whose gain ramps around the
+ *  difference to the snapshot: a Channel with a gain block that switches its route or Source or
+ *  rewrites any biquad, and an Output channel routed (before or now) from a filter-only Input
+ *  channel that rewrites any biquad. That Input channel has no gain block to ramp (ADR 0007);
+ *  ramping the Input channel it follows would also silence the Output channels routed from that
+ *  one, which don't get its filters. */
 void MatrixModel::rampChannels( const Snapshot& before, bool marked[] ) const
 {
   bool rewrites[MATRIX_MAX_BUS];
@@ -1070,7 +1071,7 @@ std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
     else if( strcmp( key, "polarity" ) == 0 || strcmp( key, "delayUs" ) == 0 || strcmp( key, "delayBypass" ) == 0 )
     {
       if( isBus )
-        return std::string( "buses have no " ) + key;
+        return std::string( "Input channels have no " ) + key;
       if( strcmp( key, "polarity" ) == 0 )
       {
         if( !v.is<bool>() )

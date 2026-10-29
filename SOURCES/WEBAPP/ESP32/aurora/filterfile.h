@@ -40,7 +40,7 @@ struct FilterFileBlock
 /*! What the target Channel allows. */
 struct FilterFileLimits
 {
-  bool bus;             // a Bus: no delay, no polarity
+  bool bus;             // an Input channel: no delay, no polarity
   int biquads;          // the Channel's Biquad budget; < 0: unchecked
   int maxDelaySamples;  // the Plugin's Output delay limit
   bool noGain;          // an Input channel without a gain block (Input 3/4): gain 0 dB only

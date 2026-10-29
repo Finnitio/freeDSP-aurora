@@ -368,7 +368,7 @@ class Matrix:
                 changed.add('gain')
             elif key in ('polarity', 'delayUs', 'delayBypass'):
                 if is_bus:
-                    raise EditError('buses have no ' + key)
+                    raise EditError('Input channels have no ' + key)
                 if key == 'polarity':
                     nxt['polarity'] = self.boolean(key, v)
                     changed.add('polarity')
