@@ -42,22 +42,6 @@ async function main() {
   context.activePreset = 2;
   context.draw = () => {};
 
-  await context.sendLink("B", "mute", true);
-
-  assert.strictEqual(request.url, "/matrix");
-  assert.deepStrictEqual(JSON.parse(request.options.body), {
-    linkGroup: "B",
-    preset: 2,
-    mute: true,
-  });
-
-  await context.sendLink("bus", "filters", false);
-  assert.deepStrictEqual(JSON.parse(request.options.body), {
-    linkGroup: "bus",
-    preset: 2,
-    filters: false,
-  });
-
   await context.send("out", 3, { gain: -2 });
   assert.deepStrictEqual(JSON.parse(request.options.body), {
     ch: "out",
@@ -143,6 +127,7 @@ async function main() {
   await presetTestTests();
   evaluationTests();
   namingTests();
+  await linksPageTests();
   console.log("matrix page tests passed");
 }
 
@@ -159,9 +144,128 @@ function namingTests() {
   context.view = null;
   context.st = sample();
   context.draw();
-  for (const id of ["buslinks", "buses", "outlinks", "outs"])
+  for (const id of ["buses", "outs"])
     assert(!/\bBus/.test(visibleText(element(id).innerHTML)), id + " shows no Bus: " + element(id).innerHTML);
   assert(!/\bBus/.test(visibleText(main[1])), "the matrix page markup shows no Bus");
+}
+
+// ---- Links page: a third view, drawn only from st.links (the firmware decides greying and holders).
+function linksState() {
+  const s = sample();
+  s.outs = [0, 1, 2].map((i) => Object.assign({}, s.outs[0], { name: "Out " + (i + 1) }));
+  s.links = {
+    bus: { max: 4, aspects: ["mute", "filters", "gain"], links: [] },
+    out: { max: 4, aspects: ["mute", "filters", "gain", "delay"], links: [
+      { name: "Mains", cells: { mute: [true, true, false], filters: [true, false, false],
+        gain: [false, false, false], delay: ["n/a", false, false] } },
+      { name: "Output B", cells: { mute: ["held by Mains", "held by Mains", true],
+        filters: ["held by Mains", true, true], gain: [false, false, false], delay: [false, false, false] } },
+    ] },
+  };
+  return s;
+}
+// The checkboxes of a Links card as {aspect, ch, checked, disabled, title, change}.
+function cells(html) {
+  return [...html.matchAll(/<input\b([^>]*type='checkbox'[^>]*)>/g)].map((m) => {
+    const a = attrs(m[1]);
+    return { aspect: a["data-a"], ch: Number(a["data-ch"]), checked: /\schecked\b/.test(m[1]),
+      disabled: /\sdisabled\b/.test(m[1]), title: a.title || "", change: handler(a.onchange) };
+  });
+}
+async function linksPageTests() {
+  const main = header.match(/<div id="main">([\s\S]*?)\n<\/div>\n<div id="flt"/)[1];
+  assert(!/id="(buslinks|outlinks)"/.test(main), "the Matrix page has no Link group blocks");
+  assert(/id="export"[^]*Import[^]*<button[^>]*onclick="openL\(\)"[^>]*>Links<\/button>/.test(main),
+    "a Links button sits next to Export/Import");
+  assert(!/linkPanel|linkOpts|sendLink|linkGroup/.test(script[1]), "the old Link group UI is gone");
+
+  const posts = [];
+  context.fetch = (url, options) => {
+    posts.push({ url, body: JSON.parse(options.body) });
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(context.st)) });
+  };
+  context.document.getElementById = element;
+  context.document.activeElement = null;
+  context.draw = realDraw;
+  context.view = null;
+  context.activePreset = 2;
+  context.st = linksState();
+  context.draw();
+  assert(!/Mains/.test(element("outs").innerHTML), "the Matrix page shows no Links");
+  assert(!/<select[^>]*link/i.test(element("outs").innerHTML), "no per-row link dropdown");
+
+  context.openL();
+  assert.strictEqual(element("main").style.display, "none");
+  assert.strictEqual(element("lnk").style.display, "");
+  const html = element("lcards").innerHTML;
+  assert(/value="Mains"/.test(html) && /value="Output B"/.test(html), "one card per Link with its name");
+  assert(/<th[^>]*>Mute<\/th>[^]*<th[^>]*>Filters<\/th>[^]*<th[^>]*>Gain<\/th>[^]*<th[^>]*>Delay<\/th>/.test(html),
+    "the Outputs side has the columns Mute, Filters, Gain, Delay");
+  assert(/1 Out 1/.test(visibleText(html)), "a row names the Channel number and name");
+  const c = cells(html);
+  assert.strictEqual(c.length, 2 * 3 * 4);
+  const at = (card, aspect, ch) => c[card * 12 + ch * 4 + ["mute", "filters", "gain", "delay"].indexOf(aspect)];
+  assert(at(0, "mute", 0).checked && !at(0, "mute", 2).checked && !at(0, "mute", 2).disabled);
+  assert(at(0, "delay", 0).disabled && at(0, "delay", 0).title == "n/a", "a cell that does not exist is greyed out");
+  const held = at(1, "filters", 0);
+  assert(held.disabled && !held.checked && held.title == "held by Mains", "a held cell names its Link");
+  // a column with a single tick has no effect: marked incomplete
+  const heads = (card) => [...html.split("<table")[card + 1].matchAll(/<th\b([^>]*)>(\w+)<\/th>/g)]
+    .map((m) => [m[2], /\binc\b/.test(m[1])]);
+  assert.deepStrictEqual(heads(0), [["Mute", false], ["Filters", true], ["Gain", false], ["Delay", false]]);
+  assert.deepStrictEqual(heads(1), [["Mute", true], ["Filters", false], ["Gain", false], ["Delay", false]]);
+
+  // ticks, rename and delete act at once
+  const tickEl = { checked: true };
+  at(0, "gain", 1).change.call(tickEl, {});
+  await flush();
+  assert.deepStrictEqual(posts.pop().body,
+    { link: { side: "out", i: 0, aspect: "gain", ch: 1, on: true }, preset: 2 });
+  at(0, "mute", 1).change.call({ checked: false }, {});
+  await flush();
+  assert.deepStrictEqual(posts.pop().body.link, { side: "out", i: 0, aspect: "mute", ch: 1, on: false });
+  const rename = [...html.matchAll(/<input\b([^>]*class='name'[^>]*)>/g)].map((m) => attrs(m[1]));
+  handler(rename[1].onchange).call({ value: "Subs" }, {});
+  await flush();
+  assert.deepStrictEqual(posts.pop().body.link, { side: "out", i: 1, name: "Subs" });
+  const del = buttons("lcards").filter((b) => b.text == "Delete");
+  assert.strictEqual(del.length, 2);
+  del[0].click({});
+  await flush();
+  assert.deepStrictEqual(posts.pop().body.link, { side: "out", i: 0, op: "del" });
+
+  // + Add link creates the next one; disabled at 4 Links
+  context.addLink();
+  await flush();
+  assert.deepStrictEqual(posts.pop().body, { link: { side: "out", op: "add" }, preset: 2 });
+  assert.strictEqual(element("ladd").disabled, false);
+  context.st.links.out.links = [0, 1, 2, 3].map((i) => ({ name: "Output " + "ABCD"[i], cells: context.st.links.out.links[0].cells }));
+  context.draw();
+  assert.strictEqual(element("ladd").disabled, true, "+ Add link is disabled at 4 Links");
+
+  // the side selector: Inputs shows the Input channels' Links with their own columns
+  context.linkSide("bus");
+  context.st.links.bus.links = [{ name: "Input A", cells: { mute: [false], filters: [true], gain: [false] } }];
+  context.draw();
+  const bus = element("lcards").innerHTML;
+  assert(/value="Input A"/.test(bus) && !/Delay/.test(bus) && /1 Input 1/.test(visibleText(bus)));
+  assert(/class='on'[^>]*>Inputs</.test(element("lsel").innerHTML));
+  context.addLink();
+  await flush();
+  assert.deepStrictEqual(posts.pop().body.link, { side: "bus", op: "add" });
+
+  // a rename being typed is not rebuilt away by a reply
+  const typing = { tagName: "INPUT", closest: (sel) => sel == "#lcards" };
+  context.document.activeElement = typing;
+  element("lcards").innerHTML = "typing";
+  context.draw();
+  assert.strictEqual(element("lcards").innerHTML, "typing");
+  context.document.activeElement = null;
+
+  context.closeL();
+  assert.strictEqual(element("main").style.display, "");
+  assert.strictEqual(element("lnk").style.display, "none");
+  assert(/<div id="lnk" style="display:none">/.test(header));
 }
 
 // ---- Commit: text fields send on Enter, Tab or click outside, never while typing.
@@ -222,10 +326,11 @@ function sample() {
     types: ["peq"], choices: [{ t: "peq", c: 1 }],
     peq: { fmin: 20, fmax: 20000, qmin: 0.1, qmax: 20, gmin: -24, gmax: 12 },
     sources: [{ v: 0, n: "In 1" }], routes: ["Input 1"], spdifopts: [], spdifout: 0,
-    links: { bus: { id: "bus" }, outs: [{ id: "A" }] },
-    buses: [{ name: "Input 1", source: 0, link: "", mute: false, gain: 0, gainBypass: false,
+    links: { bus: { max: 4, aspects: ["mute", "filters", "gain"], links: [] },
+      out: { max: 4, aspects: ["mute", "filters", "gain", "delay"], links: [] } },
+    buses: [{ name: "Input 1", source: 0, mute: false, gain: 0, gainBypass: false,
       used: 0, budget: 10, free: 10, slots: [] }],
-    outs: [{ name: "Out 1", route: 0, link: "", mute: false, gain: -6, gainBypass: false,
+    outs: [{ name: "Out 1", route: 0, mute: false, gain: -6, gainBypass: false,
       polarity: false, delayUs: 0, delaySamples: 0, delayMm: 0, delayBypass: false,
       used: 1, budget: 10, free: 9,
       slots: [{ type: "peq", freq: 1000, q: 0.7, gain: 0, bypass: false, avail: 10 }] }],

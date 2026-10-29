@@ -33,9 +33,14 @@ button.on{background-color:#802020}
 #plot{width:100%;height:200px;background:#101010;border:1px solid #606060}
 button.wide{width:100%;height:32px;border-top-width:1px}
 button:disabled{opacity:.4}
-.linkset{border-left:3px solid #606060;padding-left:6px;margin:4px 0 8px}
-.linkset b{flex:0 0 54px}
-.linkset button{width:auto;min-width:58px;height:28px;border-top-width:1px}
+#lsel button{width:72px;height:30px;border-top-width:1px}
+.lgrid{width:100%;border-collapse:collapse;margin:4px 0 6px;table-layout:fixed}
+.lgrid th,.lgrid td{padding:3px 2px;text-align:center;border-top:1px solid #404040}
+.lgrid th{font-weight:normal;width:56px;overflow:hidden;text-overflow:ellipsis}
+.lgrid th:first-child,.lgrid td:first-child{width:auto;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lgrid th.inc{color:#e0a040}
+.lgrid input{width:20px;height:20px;margin:0}
+.lgrid input:disabled{opacity:.3}
 .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #wifi,#abt{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.6);overflow-y:auto;z-index:10}
 #wifi .box,#abt .box{box-sizing:border-box;max-width:400px;width:calc(100% - 16px);margin:40px auto;padding:8px 12px;background:#202020;border:1px solid #606060;border-radius:3px}
@@ -59,13 +64,11 @@ button:disabled{opacity:.4}
 <div class="top"><h1>Aurora DSP</h1><button class="mute" onclick="openWifi()">WiFi</button></div>
 <div id="msg"></div>
 <div id="main">
-<div class="row"><div id="presets" class="row" style="margin:0"></div><span id="pname"></span><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
+<div class="row"><div id="presets" class="row" style="margin:0"></div><span id="pname"></span><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label><button class="mute" onclick="openL()">Links</button><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
 <div class="row"><span class="lbl">Vol</span><input type="range" id="vol" class="gain" min="-80" max="0" step="0.5" value="-60" oninput="sendVol(this.value)"><span class="gv" id="volv"></span></div>
 <h2>Input channels</h2>
-<div id="buslinks"></div>
 <div id="buses"></div>
 <h2>Output channels</h2>
-<div id="outlinks"></div>
 <div id="outs"></div>
 <h2>SPDIF out</h2>
 <div class="row"><select id="spdif" onchange="send('spdif',0,{sel:parseInt(this.value)})"></select></div>
@@ -79,6 +82,12 @@ button:disabled{opacity:.4}
 <button id="add" class="wide" onclick="addSlot()">+ add</button>
 <div class="row"><a id="fexport" class="file" download>Export filter file</a><label class="file">Import filter file<input type="file" onchange="importFilterFile(this)" hidden></label></div>
 <ul id="ferr"></ul>
+</div>
+<div id="lnk" style="display:none">
+<div class="row"><button class="mute" onclick="closeL()">Back</button><h2 style="margin:0">Links</h2><div id="lsel" class="row" style="margin:0 0 0 auto"></div></div>
+<p>In each column the ticked Channels share that aspect. A Channel ticked later takes over the values of the one ticked first.</p>
+<div id="lcards"></div>
+<button id="ladd" class="wide" onclick="addLink()">+ Add link</button>
 </div>
 <div id="wifi" style="display:none"><div class="box">
 <h2>WiFi network</h2>
@@ -256,29 +265,12 @@ function esc(s){return s.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/<
 function opts(list,sel,val,txt){
   return list.map(function(o,i){var v=val(o,i);return "<option value='"+v+"'"+(v==sel?" selected":"")+">"+txt(o)+"</option>";}).join("");
 }
-function linkOpts(ch,sel){
-  var ids=ch=="bus"?["","bus"]:["","A","B","C","D"];
-  return ids.map(function(id){var name=id=="bus"?"Input link":id||"No link";
-    return "<option value='"+id+"'"+(id==sel?" selected":"")+">"+name+"</option>";}).join("");
-}
 function row(ch,idx,c,sel){
   return "<div class='row'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"send('"+ch+"',"+idx+",{name:this.value})\">"
    +sel
-   +"<select title='Link group' onchange=\"send('"+ch+"',"+idx+",{link:this.value})\">"+linkOpts(ch,c.link)+"</select>"
    +"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>"
    +"<button class='mute' onclick=\"openF('"+ch+"',"+idx+")\">Filter</button>"
    +field("g"+ch+idx,ch,idx,-1,"gain",c.gain)+"<span>dB</span></div>";
-}
-function sendLink(id,key,value){
-  var p={linkGroup:id,preset:activePreset};p[key]=value;
-  return post(p);
-}
-function linkPanel(scope,l){
-  var keys=["mute","filters","gain","delay"],names=["Mute","Filters","Gain","Delay"];
-  return "<div class='row linkset'><b>"+(scope=="bus"?"Input link":l.id)+"</b>"+keys.map(function(k,i){
-    var disabled=scope=="bus"&&k=="delay";
-    return "<button"+(disabled?" disabled":"")+" class='"+(l[k]?"on":"")+"' onclick=\"sendLink('"+l.id+"','"+k+"',"+!l[k]+")\">"+names[i]+"</button>";
-  }).join("")+"</div>";
 }
 function busy(sel){
   var a=document.activeElement;
@@ -287,6 +279,7 @@ function busy(sel){
 function draw(){
   if(!st)return;
   if(view){drawF();return;}
+  if(lnk){drawL();return;}
   drawPresetName();
   var b="",o="";
   st.buses.forEach(function(c,i){
@@ -298,8 +291,6 @@ function draw(){
   // do not rebuild under an open select or a field being typed in
   if(busy("#buses,#outs")){late=true;syncFields();return;}
   late=false;
-  document.getElementById("buslinks").innerHTML=linkPanel("bus",st.links.bus);
-  document.getElementById("outlinks").innerHTML=st.links.outs.map(function(l){return linkPanel("out",l);}).join("");
   document.getElementById("spdif").innerHTML=opts(st.spdifopts,st.spdifout,function(s){return s.v;},function(s){return s.n;});
   document.getElementById("buses").innerHTML=b;
   document.getElementById("outs").innerHTML=o;
@@ -312,6 +303,51 @@ function released(){down=false;if(late)setTimeout(draw,0);}  // after the click 
 document.addEventListener("pointerup",released);
 document.addEventListener("pointercancel",released);
 document.addEventListener("focusout",function(){if(late&&!down)setTimeout(draw,0);});
+
+// ---- Links page: one card per Link of the chosen side ("bus" = Inputs, "out" = Outputs, null = closed).
+// What is ticked, greyed out ("n/a") or held by another Link comes from the firmware (st.links).
+var lnk=null;
+var ANAME={mute:"Mute",filters:"Filters",gain:"Gain",delay:"Delay",polarity:"Polarity"};
+function openL(){lnk="out";late=false;
+  document.getElementById("main").style.display="none";document.getElementById("lnk").style.display="";draw();}
+function closeL(){lnk=null;late=false;
+  document.getElementById("main").style.display="";document.getElementById("lnk").style.display="none";draw();}
+function linkSide(s){lnk=s;draw();}
+function postLink(f){f.side=lnk;return post({link:f,preset:activePreset});}
+function addLink(){return postLink({op:"add"});}
+function delLink(i){return postLink({i:i,op:"del"});}
+function renameLink(i,v){return postLink({i:i,name:fitName(v)});}
+function tickLink(i,a,ch,on){return postLink({i:i,aspect:a,ch:ch,on:on});}
+function linkCard(s,chans,l,i){
+  var h="<div class='slot'><div class='row'><input type='text' class='name' maxlength='16' value=\""+esc(l.name)+"\""
+   +" oninput='this.value=fitName(this.value)' onchange='renameLink("+i+",this.value)'>"
+   +"<button class='mute' onclick='delLink("+i+")'>Delete</button></div><table class='lgrid'><tr><th></th>";
+  s.aspects.forEach(function(a){  // a column with a single tick has no effect
+    var one=l.cells[a].filter(function(v){return v===true;}).length==1;
+    h+="<th"+(one?" class='inc' title='Only one Channel ticked: no effect yet'":"")+">"+ANAME[a]+"</th>";
+  });
+  h+="</tr>";
+  chans.forEach(function(c,ch){
+    h+="<tr><td>"+(ch+1)+" "+esc(c.name)+"</td>";
+    s.aspects.forEach(function(a){
+      var v=l.cells[a][ch];
+      h+="<td><input type='checkbox' data-a='"+a+"' data-ch='"+ch+"'"+(v===true?" checked":"")
+       +(typeof v=="string"?" disabled title='"+esc(v)+"'":"")
+       +" onchange='tickLink("+i+",\""+a+"\","+ch+",this.checked)'></td>";
+    });
+    h+="</tr>";
+  });
+  return h+"</table></div>";
+}
+function drawL(){
+  var s=st.links[lnk],chans=lnk=="bus"?st.buses:st.outs;
+  document.getElementById("lsel").innerHTML=[["bus","Inputs"],["out","Outputs"]].map(function(x){
+    return "<button class='"+(x[0]==lnk?"on":"")+"' onclick='linkSide(\""+x[0]+"\")'>"+x[1]+"</button>";}).join("");
+  document.getElementById("ladd").disabled=s.links.length>=s.max;
+  if(busy("#lcards")){late=true;return;}  // a rename being typed
+  late=false;
+  document.getElementById("lcards").innerHTML=s.links.map(function(l,i){return linkCard(s,chans,l,i);}).join("");
+}
 
 // ---- filter page
 function chan(){return (view.ch=="bus"?st.buses:st.outs)[view.idx];}
