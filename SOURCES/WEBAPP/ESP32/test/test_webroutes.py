@@ -51,3 +51,29 @@ def test_web_cpp_has_no_shadowed_route():
         text = f.read()
     assert len(routes(text)) > 50
     assert shadowed(text) == []
+
+
+# request->send( code, type, page_html ) copies the page into a String, and
+# AsyncBasicResponse copies it twice more while sending. The 41 KB matrix page
+# then fails an allocation on the device and AsyncBasicResponse crashes
+# (LoadProhibited in String::move, found on hardware at 930597a). send_P()
+# streams the page from flash instead.
+PAGE_SENT_AS_STRING = re.compile(r'request->send\(\s*\d+\s*,\s*"[^"]*"\s*,\s*(\w+_html)\s*\)')
+
+
+def pages_sent_as_string(text):
+    return PAGE_SENT_AS_STRING.findall(text)
+
+
+def test_finds_a_page_sent_as_string():
+    text = ('request->send( 200, "text/html", big_html );'
+            'request->send_P( 200, "text/html", other_html );')
+    assert pages_sent_as_string(text) == ['big_html']
+
+
+def test_web_cpp_streams_built_in_pages_from_flash():
+    with open(WEB_CPP, encoding='utf-8') as f:
+        text = f.read()
+    assert pages_sent_as_string(text) == []
+    for page in ('matrixpage_html', 'fallback_html', 'webota_html'):
+        assert 'send_P( 200, "text/html", %s )' % page in text

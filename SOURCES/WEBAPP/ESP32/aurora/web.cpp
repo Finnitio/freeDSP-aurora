@@ -1939,7 +1939,7 @@ void setupWebserver (void)
   if( isMatrixPlugin() )
   {
     // The matrix page is part of the firmware; the model runs here, only the DSP writes are queued.
-    server.on( "/",       HTTP_GET, [](AsyncWebServerRequest *request ) { request->send( 200, "text/html", matrixpage_html ); });
+    server.on( "/",       HTTP_GET, [](AsyncWebServerRequest *request ) { request->send_P( 200, "text/html", matrixpage_html ); });
     // Every "/matrix/..." route comes before the "/matrix" GET and POST handlers: ESPAsyncWebServer
     // gives a request to the first matching handler, and "/matrix" also matches "/matrix/<x>"
     // (test/test_webroutes.py checks the order).
@@ -2035,8 +2035,8 @@ void setupWebserver (void)
   else if( SPIFFS.exists( "/dsp.html" ) )
     server.on( "/",          HTTP_GET, [](AsyncWebServerRequest *request ) { request->send( SPIFFS, "/dsp.html", "text/html" ); });
   else
-    server.on( "/",          HTTP_GET, [](AsyncWebServerRequest *request ) { request->send( 200, "text/html", fallback_html ); });
-  server.on( "/fallback",  HTTP_GET, [](AsyncWebServerRequest *request ) { request->send( 200, "text/html", fallback_html ); });
+    server.on( "/",          HTTP_GET, [](AsyncWebServerRequest *request ) { request->send_P( 200, "text/html", fallback_html ); });
+  server.on( "/fallback",  HTTP_GET, [](AsyncWebServerRequest *request ) { request->send_P( 200, "text/html", fallback_html ); });
   server.on( "/dark.css",  HTTP_GET, [](AsyncWebServerRequest *request ) { request->send( SPIFFS, "/dark.css", "text/css" ); });
   server.on( "/aurora.js", HTTP_GET, [](AsyncWebServerRequest *request )
   { 
@@ -2245,7 +2245,7 @@ void setupWebserver (void)
   });
 
   //--- webOTA stuff ---
-  server.on( "/webota", HTTP_GET, [](AsyncWebServerRequest *request ) { request->send( 200, "text/html", webota_html ); });
+  server.on( "/webota", HTTP_GET, [](AsyncWebServerRequest *request ) { request->send_P( 200, "text/html", webota_html ); });
   server.on( "/update", HTTP_POST, [](AsyncWebServerRequest *request){
     request->send(200, "text/plain", "OK");
     //AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", "OK");
