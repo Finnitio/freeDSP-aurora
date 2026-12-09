@@ -3,10 +3,13 @@
 Run from anywhere: python -m pytest SOURCES/sigma2aurora/tests
 """
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
+
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -102,6 +105,26 @@ def test_matrix_safeload_addresses(matrix):
     # data_SafeLoad (first of 5 words), address_SafeLoad
     _, ini = matrix
     assert ini['safeload'] == [15396, 15401]
+
+
+def sumgain_8_24(xml_path):
+    """Return the Plugin.SumGain word of a matrix export as a linear 8.24 value."""
+    for module in ET.parse(xml_path).getroot().iter('Module'):
+        if module.findtext('CellName') == 'Plugin.SumGain':
+            data = module.findtext('Algorithm/ModuleParameter/Data')
+            word = int.from_bytes(
+                bytes(int(b, 16) for b in data.replace(',', ' ').split()),
+                'big', signed=True)
+            return word / (1 << 24)
+    raise AssertionError('Plugin.SumGain not found')
+
+
+def test_matrix_sumgain_is_minus_6_db():
+    # The firmware never writes SumGain: the export value is what the DSP uses.
+    # "Gain (no-slew)" is linear, so -6 typed in SigmaStudio means x(-6) = +15.6 dB inverted.
+    gain = sumgain_8_24(os.path.join(SIGMASTUDIO, 'matrix', 'matrix.xml'))
+    assert gain > 0, 'SumGain inverts polarity (linear value entered as dB?)'
+    assert abs(20 * math.log10(gain) + 6) < 0.05, f'SumGain is {gain} linear'
 
 
 def test_matrix_has_no_generated_dsp_html(matrix):

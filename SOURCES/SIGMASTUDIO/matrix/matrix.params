@@ -1630,9 +1630,9 @@ Parameter Data :
 Cell Name         = Plugin.SumGain
 Parameter Name    = GainAlgNS145X1gain
 Parameter Address = 17475
-Parameter Value   = -6
+Parameter Value   = 0.501200020313263
 Parameter Data :
-0xFA, 0x00, 0x00, 0x00, 
+0x00, 0x80, 0x4E, 0xA5, 
 
 
 

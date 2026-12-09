@@ -1,7 +1,7 @@
 /*
  * File:           C:\Users\finnb\Documents\freeDSP-aurora\SOURCES\SIGMASTUDIO\matrix\matrix_IC_1_PARAM.h
  *
- * Created:        Thursday, October 29, 2026 4:06:13 PM
+ * Created:        Tuesday, December 8, 2026 1:38:28 PM
  * Description:    matrix:IC 1 parameter RAM definitions.
  *
  * This software is distributed in the hope that it will be useful,
@@ -5939,7 +5939,7 @@
 #define MOD_PLUGIN_SUMGAIN_COUNT                       1
 #define MOD_PLUGIN_SUMGAIN_DEVICE                      "IC1"
 #define MOD_PLUGIN_SUMGAIN_GAINALGNS145X1GAIN_ADDR     17475
-#define MOD_PLUGIN_SUMGAIN_GAINALGNS145X1GAIN_VALUE    SIGMASTUDIOTYPE_8_24_CONVERT(-6)
+#define MOD_PLUGIN_SUMGAIN_GAINALGNS145X1GAIN_VALUE    SIGMASTUDIOTYPE_8_24_CONVERT(0.5012)
 #define MOD_PLUGIN_SUMGAIN_GAINALGNS145X1GAIN_TYPE     SIGMASTUDIOTYPE_8_24
 
 /* Module OutRoute1 - Mono Switch Nx1*/
