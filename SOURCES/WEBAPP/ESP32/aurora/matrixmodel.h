@@ -265,6 +265,12 @@ public:
   MatrixEditResult importPreset( const ParsedPreset& file, int preset, uint32_t nowMs );
   MatrixEditResult importPreset( const std::string& json, int preset, uint32_t nowMs );
 
+  /*! Clear: the active Preset back to the Baseline (Channel names, Links and Preset name
+   *  included), written like switchToDefaults() (the difference inside the shared ramp) and
+   *  marked changed at nowMs, so Autosave stores it. The Add-on B config stays. preset and
+   *  a Preset switch in progress are checked like importPreset(); undo() takes it back. */
+  MatrixEditResult clearPreset( int preset, uint32_t nowMs );
+
   /*! Writes the whole state to the DSP: the Baseline after the DSP program is loaded. */
   void applyAll( void );
 

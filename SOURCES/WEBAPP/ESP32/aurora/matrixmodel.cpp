@@ -1671,6 +1671,20 @@ MatrixEditResult MatrixModel::importPreset( const ParsedPreset& file, int preset
   return { MATRIX_EDIT_OK, "" };
 }
 
+MatrixEditResult MatrixModel::clearPreset( int preset, uint32_t nowMs )
+{
+  if( preset != preset_ )
+    return { MATRIX_EDIT_CONFLICT, "preset changed; refresh the matrix" };
+  if( presetSwitching_ )
+    return { MATRIX_EDIT_CONFLICT, "preset switch in progress" };
+  saveUndo();
+  resetTo( NULL, true );
+  undo_.valid = true;  // resetTo() dropped it; the snapshot from before the Clear still holds
+  dirty_ = true;
+  lastChange_ = nowMs;
+  return { MATRIX_EDIT_OK, "" };
+}
+
 std::string MatrixModel::load( const std::string& json, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn )
 {
   std::vector<char> buf( json.begin(), json.end() );

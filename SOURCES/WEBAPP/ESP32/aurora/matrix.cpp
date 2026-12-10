@@ -401,6 +401,15 @@ MatrixEditResult matrixImport( char* json, int preset )
                       [&]() { keepStored = false; } );
 }
 
+MatrixEditResult matrixClear( int preset, std::string& state )
+{
+  if( !model )
+    return { MATRIX_EDIT_BAD_REQUEST, "not a matrix plugin" };
+  // keepStored = false: like an import, the active Preset is valid now and Autosave stores it
+  return editAndPost( [&]() { return model->clearPreset( preset, millis() ); },
+                      [&]() { keepStored = false; state = model->stateJson(); } );
+}
+
 MatrixEditResult matrixImportFilterFile( const char* ch, int idx, int preset, const char* text, size_t len,
                                          std::vector<std::string>& errors, std::string& state )
 {

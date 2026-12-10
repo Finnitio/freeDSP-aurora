@@ -839,6 +839,14 @@ class Handler(BaseHTTPRequestHandler):
                 except EditError as e:
                     return self.send(e.status, {'errors': [e.reason]})
                 return self.send(200, m.state())
+            if path == '/matrix/clear':  # Clear: the active Preset back to the Baseline (MatrixModel::clearPreset)
+                preset = self.int_arg(q, 'preset')
+                if preset is None:
+                    return self.send(400, 'missing preset')
+                if preset != m.preset:
+                    return self.send(409, 'preset changed; refresh the matrix')
+                m.reset()
+                return self.send(200, m.state())
             if path == '/matrix/import':
                 preset = self.int_arg(q, 'preset')
                 if preset is None:
