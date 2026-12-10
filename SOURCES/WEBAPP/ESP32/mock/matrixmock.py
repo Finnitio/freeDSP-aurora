@@ -45,7 +45,6 @@ LINK_ASPECTS = {'bus': ('mute', 'filters', 'gain'), 'out': ('mute', 'filters', '
 PRESET_VERSION = 5  # kPresetVersion
 NUMPRESETS = 4
 TYPES = ['peq', 'hp', 'lp', 'lshelf', 'hshelf', 'phase']
-ROUTES = ['Input 1', 'Input 2', 'Input 1+2']  # the route mux of the matrix plugin; then Input 3, 4
 MAX_ORDER = 8
 PORT_ANALOG, PORT_USB, PORT_EXP, PORT_SPDIF, PORT_OUT = 0, 1, 2, 4, 5
 
@@ -151,6 +150,11 @@ def is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def name_key(s):
+    """A name as compared for uniqueness: without surrounding spaces, ASCII lower case."""
+    return re.sub(r'[A-Z]', lambda c: c.group(0).lower(), s.strip(' '))
+
+
 def name_ok(s):
     return len(s.encode('utf-8')) <= NAME_LEN
 
@@ -193,11 +197,33 @@ class Matrix:
             return 'Input %d' % (b + 1)
         return 'Input %d.%d' % ((b - self.nbusgain) % self.nbusgain + 1, (b - self.nbusgain) // self.nbusgain + 1)
 
+    def label(self, is_bus, idx):
+        """MatrixModel::label(): the default name of a Channel."""
+        return self.bus_label(idx) if is_bus else 'Output %d' % (idx + 1)
+
+    def shown_name(self, is_bus, idx, c):
+        return c['name'] if name_key(c['name']) else self.label(is_bus, idx)
+
+    def name_clash(self, is_bus, lst, idx, name):
+        """MatrixModel::nameClash(): '' or why Channel idx may not be named name on its side."""
+        mine = name if name_key(name) else self.label(is_bus, idx)
+        for j, c in enumerate(lst):
+            if j == idx:
+                continue
+            other, shown = self.label(is_bus, j), self.shown_name(is_bus, j, c)
+            if name_key(mine) not in (name_key(other), name_key(shown)):
+                continue
+            holder = other if name_key(shown) == name_key(other) else '%s (%s)' % (other, shown)
+            return 'the name "%s" is already taken by %s' % (mine, holder)
+        return ''
+
     def routes(self):
-        """The Outputs' route mux like the firmware's: Input 1, Input 2, Input 1+2, then Input 3, 4
-        (labelled Input 1.1, 2.1)."""
+        """The Outputs' route mux like the firmware's: Input 1, Input 2, Input 1+2, then Input 3, 4,
+        each labelled by the Input channel's shown name; a stored duplicate adds its label."""
+        shown = [self.shown_name(True, b, c) + (' (%s)' % self.bus_label(b) if self.name_clash(True, self.buses, b, c['name']) else '')
+                 for b, c in enumerate(self.buses)]
         n = self.nbus + 1 if self.nbus >= 2 else self.nbus
-        return [ROUTES[r] if r < len(ROUTES) else self.bus_label(r - 1) for r in range(n)]
+        return [shown[r] if r < 2 else shown[0] + ' + ' + shown[1] if r == 2 else shown[r - 1] for r in range(n)]
 
     def filter_only(self, is_bus, idx):
         return is_bus and idx >= self.nbusgain
@@ -307,7 +333,8 @@ class Matrix:
 
     # -- patches (MatrixModel::apply)
 
-    def apply(self, patch):
+    def apply(self, patch, check_names=True):
+        """check_names=False: a stored Preset being loaded keeps its names as they are."""
         patch = dict(patch)
         if 'preset' in patch:
             if not is_int(patch['preset']) or patch['preset'] != self.preset:
@@ -360,6 +387,9 @@ class Matrix:
                     raise EditError('name must be a string')
                 if not name_ok(v):
                     raise EditError('name too long')
+                clash = self.name_clash(is_bus, lst, idx, v) if check_names and v != lst[idx]['name'] else ''
+                if clash:
+                    raise EditError(clash)
                 nxt['name'] = v
             elif key == 'mute':
                 nxt['mute'] = self.boolean(key, v)
@@ -634,8 +664,9 @@ class Matrix:
 
     # -- Presets
 
-    def load_preset(self, doc):
-        """Replaces the matrix by a Preset file (savePreset() format); lenient, raises EditError on a bad one."""
+    def load_preset(self, doc, imported=False):
+        """Replaces the matrix by a Preset file (savePreset() format); lenient, raises EditError on a bad one.
+        imported: an Import, which refuses two Channels of one side under the same name."""
         if not isinstance(doc, dict) or not isinstance(doc.get('buses'), list) or not isinstance(doc.get('outs'), list):
             raise EditError('bad preset file')
         if doc.get('v') != PRESET_VERSION:
@@ -660,7 +691,13 @@ class Matrix:
                             raise EditError('bad delay')
                         patch['delayUs'] = o['delaySamples'] * 1e6 / FS
                     patch.update(ch=kind, idx=i)
-                    self.apply(patch)
+                    self.apply(patch, check_names=False)
+            if imported:
+                for is_bus, lst in ((True, self.buses), (False, self.outs)):
+                    for i, c in enumerate(lst):
+                        clash = self.name_clash(is_bus, lst, i, c['name'])
+                        if clash:
+                            raise EditError('duplicate channel name in the preset: %s: %s' % (self.label(is_bus, i), clash))
             for side in ('bus', 'out'):
                 for l in links.get(side, [])[:MAX_LINKS]:
                     if not isinstance(l, dict) or not isinstance(l.get('name'), str) or not l['name']:
@@ -809,7 +846,7 @@ class Handler(BaseHTTPRequestHandler):
                 if preset != m.preset:
                     return self.send(409, 'preset changed; refresh the matrix')
                 try:
-                    m.load_preset(json.loads(raw))
+                    m.load_preset(json.loads(raw), imported=True)
                 except ValueError:
                     return self.send(400, 'bad preset file')
                 except EditError as e:

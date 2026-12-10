@@ -128,7 +128,7 @@ static void channelsAreNamedInputAndOutputChannels()
   assert(st["routes"].size() == 3);
   assert(std::string(st["routes"][0].as<const char*>()) == "Input 1");
   assert(std::string(st["routes"][1].as<const char*>()) == "Input 2");
-  assert(std::string(st["routes"][2].as<const char*>()) == "Input 1+2");
+  assert(std::string(st["routes"][2].as<const char*>()) == "Input 1 + Input 2");
 }
 
 // ADR 0007: Input 3/4 continue after the Filter row of Input 1/2 and have no Source,
@@ -301,6 +301,78 @@ static void namesAreStoredWithoutDspWrites()
   assert(port.w.empty());
   DynamicJsonDocument st = stateOf(m);
   assert(std::string(st["outs"][4]["name"].as<const char*>()) == "Tweeter L");
+}
+
+// Channel names are unique per side: compared ignoring case and surrounding spaces, and
+// another Channel's default label is taken too (an empty name falls back to it).
+static void channelNamesAreUniquePerSide()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"name\":\"Main L\"}").empty());
+  const std::string r = patch(m, "{\"ch\":\"bus\",\"idx\":1,\"name\":\" main l \"}");
+  assert(r == "the name \" main l \" is already taken by Input 1 (Main L)");
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"input 1\"}") == "the name \"input 1\" is already taken by Input 1 (Main L)");
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"name\":\"Input 1.1\"}") == "the name \"Input 1.1\" is already taken by Input 1.1");
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":2,\"name\":\"Output 1\"}") == "the name \"Output 1\" is already taken by Output 1");
+  // the same name on the other side, the own label, and an empty name are fine
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"name\":\"Main L\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"Input 2\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"Main R\"}").empty());
+  DynamicJsonDocument st = stateOf(m);
+  assert(std::string(st["buses"][1]["name"].as<const char*>()) == "Main R");
+  assert(std::string(st["outs"][0]["name"].as<const char*>()) == "Main L");
+}
+
+// The route select shows Input channels by name; the sum joins both names.
+static void routesShowTheInputChannelNames()
+{
+  FakePort port;
+  MatrixModel m(port, 4, 8, 4, 0, 2);
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"name\":\"Main L\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"Main R\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":2,\"name\":\"Tops L\"}").empty());
+  DynamicJsonDocument st = stateOf(m);
+  const char* labels[] = { "Main L", "Main R", "Main L + Main R", "Tops L", "Input 2.1" };
+  assert(st["routes"].size() == 5);
+  for (int r = 0; r < 5; r++)
+    assert(std::string(st["routes"][r].as<const char*>()) == labels[r]);
+}
+
+// A stored Preset from before names were unique loads as it is; the routes tell its
+// duplicates apart, and only an actual rename is checked. An import is refused.
+static void storedDuplicateNamesLoadButAreNotImported()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 4);
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":0,\"name\":\"Sub\"}").empty());
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"SubX\"}").empty());
+  std::string file = m.savePreset();
+  const size_t at = file.find("SubX");
+  assert(at != std::string::npos);
+  file.replace(at, 4, "sub ");
+
+  FakePort port2;
+  MatrixModel stored(port2, 2, 8, 4);
+  assert(stored.loadPreset(file).empty());
+  DynamicJsonDocument st = stateOf(stored);
+  assert(std::string(st["routes"][0].as<const char*>()) == "Sub (Input 1)");
+  assert(std::string(st["routes"][1].as<const char*>()) == "sub  (Input 2)");
+  assert(std::string(st["routes"][2].as<const char*>()) == "Sub (Input 1) + sub  (Input 2)");
+  // a patch that leaves the name as it is goes through; a rename is checked
+  assert(patch(stored, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"sub \",\"mute\":true}").empty());
+  assert(!patch(stored, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"SUB\"}").empty());
+  assert(patch(stored, "{\"ch\":\"bus\",\"idx\":1,\"name\":\"Sub R\"}").empty());
+  assert(std::string(stateOf(stored)["routes"][0].as<const char*>()) == "Sub");
+
+  FakePort port3;
+  MatrixModel target(port3, 2, 8, 4);
+  const std::string before = target.savePreset();
+  const MatrixEditResult r = target.importPreset(file, 0, 100);
+  assert(r.status == MATRIX_EDIT_BAD_REQUEST);
+  assert(r.reason == "duplicate channel name in the preset: Input 1: the name \"Sub\" is already taken by Input 2 (sub )");
+  assert(port3.w.empty() && target.savePreset() == before && !target.dirty());
 }
 
 // Preset name: a label of the active Preset, set by a patch; a normal Autosaved change.
@@ -2536,7 +2608,7 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
     }
   for (int o = 0; o < 8; o++)
   {
-    snprintf(json, sizeof(json), "{\"ch\":\"out\",\"idx\":%d,\"name\":\"0123456789abcdef\",\"polarity\":true,\"delayUs\":1000}", o);
+    snprintf(json, sizeof(json), "{\"ch\":\"out\",\"idx\":%d,\"name\":\"0123456789abcde%d\",\"polarity\":true,\"delayUs\":1000}", o, o);  // unique, 16 chars
     assert(patch(full, json).empty());
     for (int k = 0; k < nbiquad; k++)
     {
@@ -2794,7 +2866,7 @@ static void outputsRouteFromInput3And4()
   FakePort port;
   MatrixModel m(port, 4, 8, 4, 0, 2);
   DynamicJsonDocument st = stateOf(m);
-  const char* labels[] = { "Input 1", "Input 2", "Input 1+2", "Input 1.1", "Input 2.1" };
+  const char* labels[] = { "Input 1", "Input 2", "Input 1 + Input 2", "Input 1.1", "Input 2.1" };
   assert(st["routes"].size() == 5);
   for (int r = 0; r < 5; r++)
     assert(std::string(st["routes"][r].as<const char*>()) == labels[r]);
@@ -3015,7 +3087,10 @@ int main()
   sourceChangeRampsTheBus();
   invalidPatchesAreRejectedWithoutSideEffects();
   namesAreStoredWithoutDspWrites();
-  renamingThePresetIsAnAutosavedChangeWithoutDspWrites();
+  namesAreStoredWithoutDspWrites();
+  channelNamesAreUniquePerSide();
+  routesShowTheInputChannelNames();
+  storedDuplicateNamesLoadButAreNotImported();
   badPresetNamesAreRejected();
   presetNameTravelsWithThePresetFile();
   badPresetNameInAFileIsRejected();

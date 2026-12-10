@@ -447,6 +447,51 @@ void MatrixModel::busLabel( int bus, char* buf, size_t size ) const
   else snprintf( buf, size, "Input %d.%d", f + 1, ( bus - nbusGain_ ) / nbusGain_ + 1 );
 }
 
+std::string MatrixModel::label( MatrixChannelKind kind, int idx ) const
+{
+  char buf[32];  // "Input %d.%d" fits 29 chars
+  if( kind == MATRIX_BUS ) busLabel( idx, buf, sizeof( buf ) );
+  else snprintf( buf, sizeof( buf ), "Output %d", idx + 1 );
+  return buf;
+}
+
+// A name as compared for uniqueness: without leading and trailing spaces, ASCII lower case.
+static std::string nameKey( const std::string& s )
+{
+  size_t b = 0, e = s.size();
+  while( b < e && s[b] == ' ' ) b++;
+  while( e > b && s[e - 1] == ' ' ) e--;
+  std::string k = s.substr( b, e - b );
+  for( size_t i = 0; i < k.size(); i++ )
+    if( k[i] >= 'A' && k[i] <= 'Z' ) k[i] = (char)( k[i] - 'A' + 'a' );
+  return k;
+}
+
+std::string MatrixModel::shownName( MatrixChannelKind kind, int idx, const Channel& c ) const
+{
+  return nameKey( c.name ).empty() ? label( kind, idx ) : c.name;
+}
+
+std::string MatrixModel::nameClash( MatrixChannelKind kind, const Channel* list, int idx, const std::string& name ) const
+{
+  const std::string mine = nameKey( name ).empty() ? label( kind, idx ) : name;
+  const std::string key = nameKey( mine );
+  for( int j = 0; j < channelCount( kind ); j++ )
+  {
+    if( j == idx )
+      continue;
+    const std::string other = label( kind, j );
+    const std::string shown = shownName( kind, j, list[j] );
+    if( key != nameKey( other ) && key != nameKey( shown ) )
+      continue;
+    std::string holder = other;
+    if( nameKey( shown ) != nameKey( other ) )
+      holder += " (" + shown + ")";
+    return "the name \"" + mine + "\" is already taken by " + holder;
+  }
+  return "";
+}
+
 void MatrixModel::reset( void )
 {
   spdif_ = spdifPairCode( 0 );
@@ -1054,6 +1099,12 @@ std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
         return "name must be a string";
       if( strlen( s ) > MATRIX_NAME_LEN )
         return "name too long";
+      if( prev.name != s )  // unchanged: a stored duplicate stays until it is renamed
+      {
+        const std::string clash = nameClash( chKind, list, idx, s );
+        if( !clash.empty() )
+          return clash;
+      }
       next.name = s;
     }
     else if( strcmp( key, "mute" ) == 0 )
@@ -1392,12 +1443,18 @@ std::string MatrixModel::stateJson( void ) const
     s["v"] = (long)sourceCode( n );
   }
   JsonArray routes = doc.createNestedArray( "routes" );
+  std::vector<std::string> shown( nbus_ );
+  for( int b = 0; b < nbus_; b++ )
+  {
+    shown[b] = shownName( MATRIX_BUS, b, bus_[b] );
+    if( !nameClash( MATRIX_BUS, bus_, b, bus_[b].name ).empty() )  // a stored duplicate
+      shown[b] += " (" + label( MATRIX_BUS, b ) + ")";
+  }
   std::vector<std::string> routeNames( numRoutes() );
   for( int r = 0; r < numRoutes(); r++ )
   {
-    char label[12] = "Input 1+2";
-    if( routeBus( r ) >= 0 ) busLabel( routeBus( r ), label, sizeof( label ) );
-    routeNames[r] = label;
+    const int b = routeBus( r );
+    routeNames[r] = b >= 0 ? shown[b] : shown[0] + " + " + shown[1];
     routes.add( routeNames[r].c_str() );
   }
   JsonObject links = doc.createNestedObject( "links" );
@@ -1596,6 +1653,16 @@ MatrixEditResult MatrixModel::importPreset( const ParsedPreset& file, int preset
     return { MATRIX_EDIT_CONFLICT, "preset changed; refresh the matrix" };
   if( presetSwitching_ )
     return { MATRIX_EDIT_CONFLICT, "preset switch in progress" };
+  for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
+  {
+    const Channel* list = side == MATRIX_BUS ? file.bus : file.out;
+    for( int i = 0; i < channelCount( side ); i++ )
+    {
+      const std::string clash = nameClash( side, list, i, list[i].name );
+      if( !clash.empty() )
+        return { MATRIX_EDIT_BAD_REQUEST, "duplicate channel name in the preset: " + label( side, i ) + ": " + clash };
+    }
+  }
   saveUndo();
   applyParsed( file, NULL, true, &file.addOn );
   undo_.valid = true;  // applyParsed() dropped it; the snapshot from before the import still holds

@@ -294,8 +294,9 @@ function syncFields(){
   });
 }
 function esc(s){return s.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");}
-function opts(list,sel,val,txt){
-  return list.map(function(o,i){var v=val(o,i);return "<option value='"+v+"'"+(v==sel?" selected":"")+">"+txt(o)+"</option>";}).join("");
+// tip (optional): an option's tooltip
+function opts(list,sel,val,txt,tip){
+  return list.map(function(o,i){var v=val(o,i);return "<option value='"+v+"'"+(v==sel?" selected":"")+(tip?" title=\""+tip(o)+"\"":"")+">"+txt(o)+"</option>";}).join("");
 }
 // Input 3/4 are filter-only (ADR 0007): the firmware reports the Input they follow as "after"
 // and no Source, mute or gain.
@@ -309,13 +310,21 @@ function chanNum(ch,i){
 }
 // The default name of a Channel, e.g. "Input 1.1", "Output 3"
 function defName(ch,i){return (ch=="out"?"Output ":"Input ")+chanNum(ch,i);}
+// The name a Channel is shown by: its Channel name, else its default name (GLOSSARY: Channel name).
+function shown(ch,i){var c=(ch=="bus"?st.buses:st.outs)[i];return c.name.trim()?c.name:defName(ch,i);}
 function row(ch,idx,c,sel){
   var only=filterOnly(c);
-  return "<div class='row crow'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"send('"+ch+"',"+idx+",{name:this.value})\">"
-   +(only?"<select class='src' disabled><option>Input "+(c.after+1)+"</option></select>":sel)
+  return "<div class='row crow'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"rename(this,'"+ch+"',"+idx+")\">"
+   +(only?"<select class='src' disabled><option>"+esc(shown("bus",c.after))+"</option></select>":sel)
    +(only?"<span class='nomute'></span>":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
    +"<button class='mute' onclick=\"openF('"+ch+"',"+idx+")\">Filter</button>"
    +(only?"":field("g"+ch+idx,ch,idx,-1,"gain",c.gain)+"<span>dB</span>")+"</div>";
+}
+// A Channel name is unique on its side; a refused rename (the reply names the holder) puts the
+// field back to the model's name, also while it still has the focus.
+function rename(el,ch,idx){
+  return send(ch,idx,{name:el.value}).then(function(){
+    var c=(ch=="bus"?st.buses:st.outs)[idx];if(c&&el.value!=c.name)el.value=c.name;});
 }
 function busy(sel){
   var a=document.activeElement;
@@ -331,14 +340,18 @@ function draw(){
     b+=row("bus",i,c,"<select class='src' onchange=\"send('bus',"+i+",{source:parseInt(this.value)})\">"+opts(st.sources,c.source,function(s){return s.v;},function(s){return s.n;})+"</select>");
   });
   st.outs.forEach(function(c,i){
-    o+=row("out",i,c,"<select class='src' onchange=\"send('out',"+i+",{route:parseInt(this.value)})\">"+opts(st.routes,c.route,function(s,j){return j;},function(s){return s;})+"</select>");
+    // Routes are labelled by the Input channels' names; a long one is cut, its tooltip holds it all
+    o+=row("out",i,c,"<select class='src' title=\""+esc(st.routes[c.route]||"")+"\" onchange=\"send('out',"+i+",{route:parseInt(this.value)})\">"
+     +opts(st.routes,c.route,function(s,j){return j;},function(s){return esc(s);},function(s){return esc(s);})+"</select>");
   });
   // do not rebuild under an open select or a field being typed in
-  if(busy("#buses,#outs")){late=true;syncFields();return;}
-  late=false;
-  document.getElementById("spdif").innerHTML=opts(st.spdifopts,st.spdifout,function(s){return s.v;},function(s){return s.n;});
-  document.getElementById("buses").innerHTML=b;
-  document.getElementById("outs").innerHTML=o;
+  // The other list is rebuilt: a rename committed with Enter (focus stays) shows in the route selects at once.
+  var bb=busy("#buses"),bo=busy("#outs");
+  late=bb||bo;
+  if(late)syncFields();
+  else document.getElementById("spdif").innerHTML=opts(st.spdifopts,st.spdifout,function(s){return s.v;},function(s){return s.n;});
+  if(!bb)document.getElementById("buses").innerHTML=b;
+  if(!bo)document.getElementById("outs").innerHTML=o;
 }
 // A deferred rebuild must not land between pointerdown and pointerup: the button under the
 // pointer would be replaced and the click lost. So wait for the pointer to be released.

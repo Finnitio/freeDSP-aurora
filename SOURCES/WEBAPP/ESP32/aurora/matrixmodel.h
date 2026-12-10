@@ -135,7 +135,8 @@ public:
    *  following Input k (ADR 0007). -1 = all. */
   MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad = 0, int maxDelay = 0, int nbusGain = -1 );
 
-  /*! Applies a patch {"ch":"bus"|"out","idx":n, name, mute, gain, source (Input channel), route (Output channel),
+  /*! Applies a patch {"ch":"bus"|"out","idx":n, name (unique among the Channels of its side, see
+   *  nameClash(); a name equal to the current one is not checked), mute, gain, source (Input channel), route (Output channel),
    *  gainBypass, and on Outputs only polarity (bool), delayUs (rounded to whole samples, max 40 ms)
    *  and delayBypass,
    *  slot: {"op":"add", type, design, order, freq, q, gain, slope} | {"op":"del","i"} | {"op":"set","i", the same, bypass},
@@ -195,7 +196,10 @@ public:
   void undo( void );
 
   /*! Full state for the web page (Channels plus the selectable lists). A filter-only Input channel
-   *  has "after" (the index of the Input channel it follows) and no source, mute, gain or gainBypass. */
+   *  has "after" (the index of the Input channel it follows) and no source, mute, gain or gainBypass.
+   *  "routes" labels the Output routes by the shown name of their Input channel, the sum as
+   *  "<name 1> + <name 2>"; an Input channel sharing its shown name with another (a stored
+   *  Preset from before names were unique) adds its label: "Sub (Input 1)". */
   std::string stateJson( void ) const;
 
   /*! Coefficients of a Channel's active (not bypassed) biquads for the plot:
@@ -255,7 +259,9 @@ public:
    *  model changed at nowMs, so Autosave stores it. preset is the Preset the import was
    *  made against; another one, or a Preset switch in progress, is a conflict. A rejected
    *  import changes and writes nothing and keeps the undo record; undo() takes an
-   *  accepted one back (model only). The string form parses first. */
+   *  accepted one back (model only). The string form parses first. A file with two Channels
+   *  of one side under the same name (nameClash()) is a bad request; a stored Preset loads
+   *  with them (loadPreset(), switchPreset()). */
   MatrixEditResult importPreset( const ParsedPreset& file, int preset, uint32_t nowMs );
   MatrixEditResult importPreset( const std::string& json, int preset, uint32_t nowMs );
 
@@ -381,6 +387,14 @@ private:
   /*! The UI label and default name of an Input channel: "Input 1", "Input 2"; a filter-only one
    *  is shown as the k-th one after the Input it follows: Input 3/4 are "Input 1.1"/"Input 2.1". */
   void busLabel( int bus, char* buf, size_t size ) const;
+  /*! The default label of a Channel of either side: busLabel() or "Output n". */
+  std::string label( MatrixChannelKind kind, int idx ) const;
+  /*! The name a Channel is shown by: its Channel name, or its label when the name is empty. */
+  std::string shownName( MatrixChannelKind kind, int idx, const Channel& c ) const;
+  /*! "" if Channel idx of a side may be named name among the Channels list of that side, else
+   *  the reason naming the Channel that holds it. Names are compared ignoring case and leading
+   *  and trailing spaces; another Channel's label is always taken (an empty name falls back to it). */
+  std::string nameClash( MatrixChannelKind kind, const Channel* list, int idx, const std::string& name ) const;
   /*! Inputs of the Outputs' route mux, in mux order: Input 1, Input 2, Input 1+2, then the
    *  Input channels after Input 2 (Input 3, Input 4). */
   int numRoutes( void ) const { return nbus_ >= 2 ? nbus_ + 1 : nbus_; }
