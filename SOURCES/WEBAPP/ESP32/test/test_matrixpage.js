@@ -123,6 +123,7 @@ async function main() {
   filterFileExportTests();
   filterLayoutTests();
   masterVolumeTests();
+  await volumeWheelTests();
   await filterNameTests();
   headerLayoutTests();
   frameTests();
@@ -863,6 +864,55 @@ function masterVolumeTests() {
   assert.strictEqual(shown.volv.textContent, "0.0 dB");
   context.showVol(-60);
   assert.strictEqual(shown.volv.textContent, "-60.0 dB");
+  context.document.getElementById = getEl;
+}
+
+// The mouse wheel over either Vol slider: 0.5 dB per notch, clamped, the page does not scroll;
+// touchpad pixels are summed to one step per 100 px.
+async function volumeWheelTests() {
+  for (const id of ["vol", "tvol"])
+    assert(new RegExp('id="' + id + '"[^>]*onwheel="wheelVol\\(event,this\\)"').test(header), id + " takes the wheel");
+  const shown = {};
+  const getEl = context.document.getElementById;
+  context.document.getElementById = (id) => (shown[id] = shown[id] || { value: "", textContent: "" });
+  const sent = [];
+  context.fetch = (url, o) => { sent.push(JSON.parse(o.body).vol); return Promise.resolve({ ok: true }); };
+  const timers = [];
+  context.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  const el = { min: "-80", max: "20", step: "0.5", value: "-30" };
+  const wheel = (deltaY, deltaMode = 0) => {
+    let prevented = false;
+    context.wheelVol({ deltaY, deltaMode, preventDefault() { prevented = true; } }, el);
+    assert(prevented, "the page does not scroll");
+    el.value = shown.vol.value;  // what showVol() put on the sliders
+  };
+  const flush = () => { while (timers.length) timers.shift()(); };
+  wheel(-100);  // a notch up (Chrome)
+  assert.strictEqual(String(el.value), "-29.5");
+  flush();
+  wheel(3, 1);  // a notch down in lines (Firefox)
+  assert.strictEqual(String(el.value), "-30");
+  flush();
+  for (let i = 0; i < 9; i++) wheel(-30);  // touchpad: 270 px = 2 steps
+  assert.strictEqual(String(el.value), "-29");
+  flush();
+  el.value = "19.5";
+  context.vt = 0;
+  wheel(-100); flush(); wheel(-100); flush();
+  assert.strictEqual(String(el.value), "20", "stops at +20 dB");
+  const n = sent.length;
+  wheel(-100); flush();
+  assert.strictEqual(sent.length, n, "nothing sent beyond the end");
+  assert.strictEqual(sent[sent.length - 1], 20);
+  // a fast spin is paced like a drag: one request at once, the latest value 100 ms later
+  sent.length = 0;
+  el.value = "0";
+  for (let i = 0; i < 10; i++) wheel(-100);
+  assert.deepStrictEqual(sent, [0.5]);
+  flush();
+  assert.deepStrictEqual(sent, [0.5, 5]);
+  flush();
+  context.setTimeout = setTimeout;
   context.document.getElementById = getEl;
 }
 
