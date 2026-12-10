@@ -197,7 +197,7 @@ class Matrix:
         """The Outputs' route mux like the firmware's: Input 1, Input 2, Input 1+2, then Input 3, 4
         (labelled Input 1.1, 2.1)."""
         n = self.nbus + 1 if self.nbus >= 2 else self.nbus
-        return [ROUTES[r] if r < 3 else self.bus_label(r - 1) for r in range(n)]
+        return [ROUTES[r] if r < len(ROUTES) else self.bus_label(r - 1) for r in range(n)]
 
     def filter_only(self, is_bus, idx):
         return is_bus and idx >= self.nbusgain
@@ -349,7 +349,7 @@ class Matrix:
         if self.filter_only(is_bus, idx):
             for key in ('source', 'mute', 'gain', 'gainBypass'):
                 if key in patch:
-                    raise EditError('Input %d has no %s' % (idx + 1, key))
+                    raise EditError('%s has no %s' % (self.bus_label(idx), key))
         nxt = copy.deepcopy(lst[idx])
         changed = set()  # of mute, gain, delay, filters
         for key, v in patch.items():

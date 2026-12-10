@@ -58,7 +58,8 @@ button:disabled{opacity:.4}
 .tr .tb{flex:1 1 40px;height:12px;background:#303030}
 .tr .tb i{display:block;height:100%;background:#60c060}
 .tr .tw{flex:0 0 56px}
-/* a Channel row: name, Source column (.src), Mute, Filter, gain, dB; equal columns in every row */
+/* a Channel row: name, Source column (.src), Mute, Filter, gain, dB; equal columns in every row.
+   Input 1.1/2.1 have no Mute: an empty span.nomute holds its column so Filter stays aligned */
 .crow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 56px 56px 76px 20px}
 .crow>*{width:100%;min-width:0}
 select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they follow */
@@ -308,7 +309,7 @@ function row(ch,idx,c,sel){
   var only=filterOnly(c);
   return "<div class='row crow'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"send('"+ch+"',"+idx+",{name:this.value})\">"
    +(only?"<select class='src' disabled><option>Input "+(c.after+1)+"</option></select>":sel)
-   +(only?"<span class='ph'></span>":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
+   +(only?"<span class='nomute'></span>":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
    +"<button class='mute' onclick=\"openF('"+ch+"',"+idx+")\">Filter</button>"
    +(only?"":field("g"+ch+idx,ch,idx,-1,"gain",c.gain)+"<span>dB</span>")+"</div>";
 }
@@ -397,7 +398,7 @@ function openF(ch,i){view={ch:ch,idx:i};cf=null;cseq++;csig="";late=false;ferr([
   document.getElementById("fexport").href="/matrix/filterfile?ch="+ch+"&idx="+i;  // Filter file export
   drawF();}
 onresize=function(){if(view)plot();};  // the Filter view follows the window width
-function closeF(){var a=document.activeElement;if(a&&a.id=="ftitle")nameCommit(a);  // Back saves a name being typed
+function closeF(){var a=document.activeElement;if(a&&a.id=="ftitle")a.blur();  // Back leaves the field: its onblur saves a name being typed
   view=null;late=false;document.body.className="";
   document.getElementById("main").style.display="";document.getElementById("flt").style.display="none";draw();}
 // Filter file import replaces the open Channel's Filter row. The firmware checks the file and
@@ -478,17 +479,23 @@ function nameKey(e,el){
   if(e.key=="Enter"){e.preventDefault();el.blur();}
   else if(e.key=="Escape"){e.preventDefault();el.value=el.dataset.v;el.blur();}
 }
+// Commits once per change: a blur after the commit (or after Back closed the page) finds nothing new.
 function nameCommit(el){
+  if(!view)return;  // the Filter page is closed
   var v=fitName(el.value),d=el.dataset;
-  if(!view||v==d.v)return;
+  if(v==d.v){drawName(chan());return;}  // unchanged: show the model's name, maybe changed meanwhile
   if(editsBlocked()){el.value=d.v;return;}
   d.v=v;send(view.ch,view.idx,{name:v});
 }
+function drawName(c){
+  var n=esc(c.name||"");
+  document.getElementById("fname").innerHTML="<input type='text' id='ftitle' maxlength='16' value=\""+n
+   +"\" data-v=\""+n+"\" placeholder='"+defName(view.ch,view.idx)+"' oninput='this.value=fitName(this.value)' onkeydown='nameKey(event,this)' onblur='nameCommit(this)'>";
+}
 function drawF(){
   var c=chan();
-  var a=document.activeElement,n=esc(c.name||"");
-  if(!a||a.id!="ftitle")document.getElementById("fname").innerHTML="<input type='text' id='ftitle' maxlength='16' value=\""+n
-   +"\" data-v=\""+n+"\" placeholder='"+defName(view.ch,view.idx)+"' oninput='this.value=fitName(this.value)' onkeydown='nameKey(event,this)' onblur='nameCommit(this)'>";
+  var a=document.activeElement;
+  if(!a||a.id!="ftitle")drawName(c);
   document.getElementById("budget").textContent="Biquads: "+c.used+" of "+c.budget+" used, "+c.free+" free";
   document.getElementById("add").disabled=!st.choices.some(function(o){return o.c<=c.free;});  // nothing fits any more
   var sig=JSON.stringify({gain:c.gain,gainBypass:c.gainBypass,slots:c.slots});

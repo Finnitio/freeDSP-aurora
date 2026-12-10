@@ -147,9 +147,9 @@ static void filterOnlyInputsRejectSourceGainAndMute()
   const std::string before = m.savePreset();
   for (const char* p : rejected)
     assert(!patch(m, p).empty());
-  assert(patch(m, "{\"ch\":\"bus\",\"idx\":2,\"source\":1}") == "Input 3 has no source");
-  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"mute\":true}") == "Input 4 has no mute");
-  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"gain\":0}") == "Input 4 has no gain");
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":2,\"source\":1}") == "Input 1.1 has no source");
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"mute\":true}") == "Input 2.1 has no mute");
+  assert(patch(m, "{\"ch\":\"bus\",\"idx\":3,\"gain\":0}") == "Input 2.1 has no gain");
   assert(m.savePreset() == before);
   assert(port.w.empty() && port.bq.empty());
   // Input 1/2 keep them
@@ -2686,7 +2686,7 @@ static void presetOfFilterOnlyInputsHoldsNameAndSlotsOnly()
   {
     std::string bad = saved;
     bad.insert(bad.find("{\"name\":\"Mains L\"") + 1, k);
-    assert(b.loadPreset(bad) == "Input 3 has no gain, mute or Source");
+    assert(b.loadPreset(bad) == "Input 1.1 has no gain, mute or Source");
   }
 }
 

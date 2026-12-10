@@ -195,7 +195,7 @@ function filterOnlyInputTests() {
   assert(follows && follows[1] == "<option>Input 1</option>", "Input 3 says which Input it follows: " + in3);
   assert(/openF\('bus',1\)/.test(in3) && />Filter</.test(in3), "Input 3 has the Filter button");
   assert(!/source/.test(in3), "no Source dropdown");
-  assert(!/mute/i.test(in3.replace(/class='mute'/g, "")), "no Mute button: " + in3);
+  assert(!/>Muted?</.test(in3) && !/mute:/.test(in3), "no Mute button: " + in3);
   assert(!/>dB</.test(in3) && !/id='gbus1'/.test(in3), "no dB field");
   assert(/source:/.test(rows[0]) && /Mute/.test(rows[0]) && />dB</.test(rows[0]), "Input 1 keeps them");
 
@@ -233,7 +233,7 @@ function inputOneOneTests() {
     .map((m) => m[1] + (/class='(\w+)/.exec(m[2]) || ["", ""])[1]);
   assert.deepStrictEqual(cellsOf(rows[0]), ["inputname", "selectsrc", "buttonmute", "buttonmute", "inputnum", "span"]);
   for (const r of [2, 3]) {
-    assert.deepStrictEqual(cellsOf(rows[r]), ["inputname", "selectsrc", "spanph", "buttonmute"],
+    assert.deepStrictEqual(cellsOf(rows[r]), ["inputname", "selectsrc", "spannomute", "buttonmute"],
       "Input " + (r - 1) + ".1: the Filter button sits in Input 1/2's Filter column: " + rows[r]);
     assert(/>Filter</.test(rows[r]));
   }
@@ -934,13 +934,36 @@ async function filterNameTests() {
   context.draw();
   assert.strictEqual(title().value, "Imported");
 
-  // Back while the field is being edited saves the name, once; the Matrix row shows it.
-  const before = sent.length;
+  // Left without a change, the field shows the model's name, even one changed while it had focus.
+  el = title();
+  focus(el);
+  context.st.outs[0].name = "Renamed";
+  context.draw();
+  assert.strictEqual(title().value, "Imported", "no rebuild while it has focus");
+  focus(null);
+  assert.strictEqual(title().value, "Renamed", "redrawn from the model once left");
+  context.st.outs[0].name = "Imported";
+  context.draw();
+
+  // A stray second blur of a committed field sends nothing.
+  let before = sent.length;
+  el = title();
+  focus(el);
+  type(el, "Once");
+  key(el, "Enter");
+  el.onblur.call(el, {});
+  await settle();
+  assert.deepStrictEqual(sent.slice(before).map((b) => b.name), ["Once"], "one commit per change");
+
+  // Back while the field is being edited leaves it, which saves the name, once; the Matrix row shows it.
+  before = sent.length;
   el = title();
   focus(el);
   type(el, "Mid");
   context.closeF();
+  assert.notStrictEqual(context.document.activeElement, el, "Back leaves the field");
   focus(null);  // the hidden field loses the focus after Back
+  el.onblur.call(el, {});  // a late blur of the closed page's field
   await settle();
   assert.deepStrictEqual(sent.slice(before), [{ ch: "out", idx: 0, preset: 2, name: "Mid" }], "Back saves once");
   assert(/value="Mid"/.test(element("outs").innerHTML), element("outs").innerHTML);

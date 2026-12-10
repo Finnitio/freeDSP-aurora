@@ -1033,8 +1033,9 @@ std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
   const char* lacking = filterOnly( chKind, idx ) ? gainBlockKey( patch ) : NULL;
   if( lacking )
   {
-    char buf[48];
-    snprintf( buf, sizeof( buf ), "Input %d has no %s", idx + 1, lacking );
+    char label[32], buf[64];  // label: "Input %d.%d" fits 29 chars
+    busLabel( idx, label, sizeof( label ) );
+    snprintf( buf, sizeof( buf ), "%s has no %s", label, lacking );
     return buf;
   }
   bool slotChanged = false;
@@ -1473,8 +1474,9 @@ std::string MatrixModel::readChannel( JsonObject o, MatrixChannelKind kind, int 
   {
     if( gainBlockKey( o ) )
     {
-      char buf[48];
-      snprintf( buf, sizeof( buf ), "Input %d has no gain, mute or Source", idx + 1 );
+      char label[32], buf[64];  // label: "Input %d.%d" fits 29 chars
+      busLabel( idx, label, sizeof( label ) );
+      snprintf( buf, sizeof( buf ), "%s has no gain, mute or Source", label );
       return buf;
     }
     c.sel = 0;
