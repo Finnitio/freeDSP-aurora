@@ -87,9 +87,9 @@ def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
     for b in s['buses'][2:]:
         assert not {'source', 'mute', 'gain', 'gainBypass'} & set(b)
         assert {'name', 'slots', 'budget', 'used', 'free'} <= set(b)
-    assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'mute': True}) == (400, 'Input 3 has no mute')
-    assert call(url, '/matrix', {'ch': 'bus', 'idx': 3, 'source': 0}) == (400, 'Input 4 has no source')
-    assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'gain': -3}) == (400, 'Input 3 has no gain')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'mute': True}) == (400, 'Input 1.1 has no mute')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 3, 'source': 0}) == (400, 'Input 2.1 has no source')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'gain': -3}) == (400, 'Input 1.1 has no gain')
     assert call(url, '/matrix', {'ch': 'bus', 'idx': 2, 'slot': {'op': 'add'}, 'preset': 0})[0] == 200
     assert state(url)['buses'][2]['used'] == 1
     # a Preset holds their name and Slots only and switches back
