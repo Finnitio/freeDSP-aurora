@@ -59,13 +59,17 @@ button:disabled{opacity:.4}
 .tr .tb{flex:1 1 40px;height:12px;background:#303030}
 .tr .tb i{display:block;height:100%;background:#60c060}
 .tr .tw{flex:0 0 56px}
+#pname{margin:6px 0}
+#presetname{box-sizing:border-box;width:100%;height:36px;font-size:20px}  /* fixed height: an empty name moves nothing */
+#export{margin-left:auto}  /* Export/Import at the right end of the A-D row */
 </style>
 </head>
 <body onload="load()">
-<div class="top"><h1>Aurora DSP</h1><button class="mute" onclick="openWifi()">WiFi</button></div>
+<div class="top"><h1>Aurora DSP</h1></div>
 <div id="msg"></div>
 <div id="main">
-<div class="row"><div id="presets" class="row" style="margin:0"></div><span id="pname"></span><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label><button class="mute" onclick="openL()">Links</button><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
+<div id="pname"></div>
+<div class="row"><div id="presets" class="row" style="margin:0"></div><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
 <div class="row"><span class="lbl">Vol</span><input type="range" id="vol" class="gain" min="-80" max="0" step="0.5" value="-60" oninput="sendVol(this.value)"><span class="gv" id="volv"></span></div>
 <h2>Input channels</h2>
 <div id="buses"></div>
@@ -73,6 +77,7 @@ button:disabled{opacity:.4}
 <div id="outs"></div>
 <h2>SPDIF out</h2>
 <div class="row"><select id="spdif" onchange="send('spdif',0,{sel:parseInt(this.value)})"></select></div>
+<div class="row"><button class="mute" onclick="openWifi()">WiFi</button><button class="mute" onclick="openL()">Links</button><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
 </div>
 <div id="flt" style="display:none">
 <div class="row"><button class="mute" onclick="closeF()">Back</button><h2 id="ftitle" style="margin:0"></h2></div>
@@ -157,7 +162,7 @@ function presetButtons(on,click,off){
   var h="";for(var i=0;i<4;i++)h+="<button class='"+(on(i)?"on":"")+"'"+(off&&off(i)?" disabled":"")+" onclick='"+click+"("+i+")'>"+"ABCD"[i]+"</button>";
   return h;
 }
-// The active Preset's name next to the row; committed like a Channel name, as a normal edit.
+// The active Preset's name above the A-D row; committed like a Channel name, as a normal edit.
 // Not rebuilt while it is being typed in.
 function drawPresetName(){
   var a=document.activeElement;

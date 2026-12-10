@@ -122,6 +122,7 @@ async function main() {
   await filterFileTests();
   filterFileExportTests();
   filterLayoutTests();
+  headerLayoutTests();
   await presetUsedTests();
   await presetNameTests();
   await presetTestTests();
@@ -230,8 +231,8 @@ function cells(html) {
 async function linksPageTests() {
   const main = header.match(/<div id="main">([\s\S]*?)\n<\/div>\n<div id="flt"/)[1];
   assert(!/id="(buslinks|outlinks)"/.test(main), "the Matrix page has no Link group blocks");
-  assert(/id="export"[^]*Import[^]*<button[^>]*onclick="openL\(\)"[^>]*>Links<\/button>/.test(main),
-    "a Links button sits next to Export/Import");
+  assert(/id="spdif"[^]*<button[^>]*onclick="openL\(\)"[^>]*>Links<\/button>/.test(main),
+    "a Links button sits below SPDIF out");
   assert(!/linkPanel|linkOpts|sendLink|linkGroup/.test(script[1]), "the old Link group UI is gone");
 
   const posts = [];
@@ -719,6 +720,32 @@ function filterFileExportTests() {
   assert.strictEqual(element("fexport").href, "/matrix/filterfile?ch=bus&idx=0",
     "the link follows the open Channel");
   context.closeF();
+}
+
+// ---- Matrix page header: the Preset name above the A-D row (larger font, constant height),
+// Export/Import right-aligned in that row, WiFi/Links/Test in a row of their own below SPDIF out.
+function headerLayoutTests() {
+  const main = header.match(/<div id="main">([\s\S]*?)\n<\/div>\n<div id="flt"/)[1];
+  const lines = main.split("\n");
+  const at = (re) => lines.findIndex((l) => re.test(l));
+  const pname = at(/id="pname"/), presets = at(/id="presets"/), spdif = at(/id="spdif"/);
+  assert(pname >= 0 && pname < presets, "the Preset name sits on its own line above the A-D buttons");
+  assert(!/id="presets"/.test(lines[pname]), "the Preset name is not in the A-D row");
+  const abRow = lines[presets];
+  assert(/id="export"[^]*>Import</.test(abRow), "Export and Import share the A-D row");
+  assert(!/openL\(\)|abOpen\(\)|openWifi\(\)/.test(abRow), "Links/Test/WiFi left the A-D row");
+  const tools = at(/openWifi\(\)/);
+  assert(tools > spdif, "WiFi sits below SPDIF out");
+  assert(/openWifi\(\)[^]*>WiFi<[^]*openL\(\)[^]*>Links<[^]*abOpen\(\)[^]*>Test</.test(lines[tools]),
+    "WiFi, Links and Test form one row");
+  const beforeMain = header.slice(header.indexOf("<body"), header.indexOf('<div id="main">'));
+  assert(!/openWifi/.test(beforeMain), "WiFi left the page header");
+
+  const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const size = css.match(/#presetname\{[^}]*font-size:(\d+)px/);
+  assert(size && Number(size[1]) > 14, "the Preset name is larger than the 14 px body text");
+  assert(/#presetname\{[^}]*height:\d+px/.test(css), "the Preset name has a fixed height, empty or not");
+  assert(/#export\{[^}]*margin-left:auto/.test(css), "Export/Import are pushed to the right of the A-D row");
 }
 
 // ---- Filter page layout: only the Filter view drops the 640 px page width (body class "wide");
