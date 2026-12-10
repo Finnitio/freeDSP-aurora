@@ -195,7 +195,7 @@ function filterOnlyInputTests() {
   assert(follows && follows[1] == "<option>Input 1</option>", "Input 3 says which Input it follows: " + in3);
   assert(/openF\('bus',1\)/.test(in3) && />Filter</.test(in3), "Input 3 has the Filter button");
   assert(!/source/.test(in3), "no Source dropdown");
-  assert(!/mute/i.test(in3.replace(/class='mute'/g, "")), "no Mute button: " + in3);
+  assert(!/>Muted?</.test(in3) && !/mute:/.test(in3), "no Mute button: " + in3);
   assert(!/>dB</.test(in3) && !/id='gbus1'/.test(in3), "no dB field");
   assert(/source:/.test(rows[0]) && /Mute/.test(rows[0]) && />dB</.test(rows[0]), "Input 1 keeps them");
 
@@ -233,7 +233,7 @@ function inputOneOneTests() {
     .map((m) => m[1] + (/class='(\w+)/.exec(m[2]) || ["", ""])[1]);
   assert.deepStrictEqual(cellsOf(rows[0]), ["inputname", "selectsrc", "buttonmute", "buttonmute", "inputnum", "span"]);
   for (const r of [2, 3]) {
-    assert.deepStrictEqual(cellsOf(rows[r]), ["inputname", "selectsrc", "spanph", "buttonmute"],
+    assert.deepStrictEqual(cellsOf(rows[r]), ["inputname", "selectsrc", "spannomute", "buttonmute"],
       "Input " + (r - 1) + ".1: the Filter button sits in Input 1/2's Filter column: " + rows[r]);
     assert(/>Filter</.test(rows[r]));
   }

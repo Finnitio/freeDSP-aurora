@@ -58,7 +58,8 @@ button:disabled{opacity:.4}
 .tr .tb{flex:1 1 40px;height:12px;background:#303030}
 .tr .tb i{display:block;height:100%;background:#60c060}
 .tr .tw{flex:0 0 56px}
-/* a Channel row: name, Source column (.src), Mute, Filter, gain, dB; equal columns in every row */
+/* a Channel row: name, Source column (.src), Mute, Filter, gain, dB; equal columns in every row.
+   Input 1.1/2.1 have no Mute: an empty span.nomute holds its column so Filter stays aligned */
 .crow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 56px 56px 76px 20px}
 .crow>*{width:100%;min-width:0}
 select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they follow */
@@ -308,7 +309,7 @@ function row(ch,idx,c,sel){
   var only=filterOnly(c);
   return "<div class='row crow'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"send('"+ch+"',"+idx+",{name:this.value})\">"
    +(only?"<select class='src' disabled><option>Input "+(c.after+1)+"</option></select>":sel)
-   +(only?"<span class='ph'></span>":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
+   +(only?"<span class='nomute'></span>":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
    +"<button class='mute' onclick=\"openF('"+ch+"',"+idx+")\">Filter</button>"
    +(only?"":field("g"+ch+idx,ch,idx,-1,"gain",c.gain)+"<span>dB</span>")+"</div>";
 }
