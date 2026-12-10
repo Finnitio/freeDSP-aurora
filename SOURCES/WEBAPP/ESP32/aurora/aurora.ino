@@ -35,6 +35,7 @@
 #include "i2cworker.h"
 #include "matrix.h"
 #include "pendingredraw.h"
+#include "heapreadout.h"
 
 /**
  * These are required for the espmake32 automatic library resolver
@@ -724,6 +725,7 @@ void applyPresetSwitch( uint8_t preset, bool redraw ) {
     matrixLoadPreset();  // includes the Add-on B config, written only if it differs
     if( redraw )
       updateUI();
+    logHeap( "Preset load" );
     return;
   }
   softMuteDAC();
@@ -733,6 +735,7 @@ void applyPresetSwitch( uint8_t preset, bool redraw ) {
   if( redraw )
     updateUI();
   softUnmuteDAC();
+  logHeap( "Preset load" );
 }
 
 void next_preset(void) {

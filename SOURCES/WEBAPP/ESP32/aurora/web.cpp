@@ -29,6 +29,7 @@
 #include "matrixpage.h"
 #include "filterfile.h"
 #include "mastervolume.h"
+#include "heapreadout.h"
 
 #if HAVE_DISPLAY
 extern Display myDisplay;
@@ -1941,6 +1942,7 @@ static void filterFileImport( AsyncWebServerRequest* request, const char* text, 
     request->send( 200, "application/json", state.c_str() );
   else
     request->send( matrixEditHttpStatus( edit.status ), "application/json", filterFileErrorsJson( errors ).c_str() );
+  logHeap( "POST /matrix/filterfile" );
 }
 
 void setupWebserver (void)
@@ -2004,6 +2006,7 @@ void setupWebserver (void)
         request->send( 200, "application/json", matrixState().c_str() );
       else
         request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
+      logHeap( "POST /matrix/import" );
     });
     // Filter file import into one Channel: ?ch=bus|out&idx=n&preset=n, the file text as the body.
     // The request handler answers the bodies that never reach the body handler: an empty one, and
@@ -2033,7 +2036,11 @@ void setupWebserver (void)
       if( res == BODY_COMPLETE )
         filterFileImport( request, body, total );
     });
-    server.on( "/matrix", HTTP_GET, [](AsyncWebServerRequest *request ) { request->send( 200, "application/json", matrixState().c_str() ); });
+    server.on( "/matrix", HTTP_GET, [](AsyncWebServerRequest *request )
+    {
+      request->send( 200, "application/json", matrixState().c_str() );
+      logHeap( "GET /matrix" );
+    });
     server.on( "/matrix", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total )
     {
       std::shared_ptr<DynamicJsonDocument> doc = readJsonBody( request, data, len, index, total, 1024 );
@@ -2089,6 +2096,13 @@ void setupWebserver (void)
   server.on( "/addoncfg",     HTTP_GET, [](AsyncWebServerRequest *request ) { handleGetAddonConfigJson(request); });
   server.on( "/fir",          HTTP_GET, [](AsyncWebServerRequest *request ) { handleGetFirJson(request); });
   server.on( "/idle",         HTTP_GET, [](AsyncWebServerRequest *request ) { request->send(200, "text/plain", i2cIdle() ? "1" : "0"); });
+  // Heap readout for the device heap checks; "min" is the lowest free heap since boot.
+  server.on( "/heap",         HTTP_GET, [](AsyncWebServerRequest *request )
+  {
+    char json[HEAP_READOUT_SIZE];
+    heapJson( json, sizeof( json ), readHeap() );
+    request->send( 200, "application/json", json );
+  });
   server.on( "/allbyp",      HTTP_GET, [](AsyncWebServerRequest *request ) { request->send(200, "text/plain", handleGetAllBypJson()); });
   server.on( "/allfc",        HTTP_GET, [](AsyncWebServerRequest *request ) { request->send(200, "text/plain", handleGetAllFcJson()); });
   server.on( "/allnames",     HTTP_GET, [](AsyncWebServerRequest *request ) { request->send(200, "text/plain", handleGetAllNamesJson()); });
