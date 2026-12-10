@@ -65,6 +65,14 @@ select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they f
 #pname{margin:6px 0}
 #presetname{box-sizing:border-box;width:100%;height:36px;font-size:20px}  /* fixed height: an empty name moves nothing */
 #export{margin-left:auto}  /* Export/Import at the right end of the A-D row */
+/* Filter page: Gain, Polarity, Delay on the Slots' grid; the title is a name field that looks like h2 */
+body.wide #top{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:8px;margin:8px 0}
+body.wide #top .slot{margin:0}
+#top:empty{display:none}
+#fname{flex:1 1 0;min-width:0}
+#ftitle{box-sizing:border-box;width:100%;height:30px;font-size:18px;color:#d0d0d0;background:transparent;border:1px solid transparent}
+#ftitle:hover,#ftitle:focus{border-color:#808080}
+#ftitle::placeholder{color:#808080}
 </style>
 </head>
 <body onload="load()">
@@ -83,7 +91,7 @@ select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they f
 <div class="row"><button class="mute" onclick="openWifi()">WiFi</button><button class="mute" onclick="openL()">Links</button><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
 </div>
 <div id="flt" style="display:none">
-<div class="row"><button class="mute" onclick="closeF()">Back</button><h2 id="ftitle" style="margin:0"></h2></div>
+<div class="row"><button class="mute" onclick="closeF()">Back</button><span id="fname"></span></div>
 <canvas id="plot" width="600" height="200"></canvas>
 <div id="top"></div>
 <div id="budget"></div>
@@ -379,7 +387,8 @@ function openF(ch,i){view={ch:ch,idx:i};cf=null;cseq++;csig="";late=false;ferr([
   document.getElementById("fexport").href="/matrix/filterfile?ch="+ch+"&idx="+i;  // Filter file export
   drawF();}
 onresize=function(){if(view)plot();};  // the Filter view follows the window width
-function closeF(){view=null;late=false;document.body.className="";
+function closeF(){var a=document.activeElement;if(a&&a.id=="ftitle")nameCommit(a);  // Back saves a name being typed
+  view=null;late=false;document.body.className="";
   document.getElementById("main").style.display="";document.getElementById("flt").style.display="none";draw();}
 // Filter file import replaces the open Channel's Filter row. The firmware checks the file and
 // answers with the new state or every error with its line number; edits wait like during an import.
@@ -454,9 +463,22 @@ function refreshLabels(c){
   if(view.ch=="out"&&(e=document.getElementById("dapp")))e.innerHTML=applied(c);
   syncFields();
 }
+// The Channel name in the title: committed like a text field (data-v: the name it stands for).
+function nameKey(e,el){
+  if(e.key=="Enter"){e.preventDefault();el.blur();}
+  else if(e.key=="Escape"){e.preventDefault();el.value=el.dataset.v;el.blur();}
+}
+function nameCommit(el){
+  var v=fitName(el.value),d=el.dataset;
+  if(!view||v==d.v)return;
+  if(editsBlocked()){el.value=d.v;return;}
+  d.v=v;send(view.ch,view.idx,{name:v});
+}
 function drawF(){
   var c=chan();
-  document.getElementById("ftitle").textContent=c.name||defName(view.ch,view.idx);
+  var a=document.activeElement,n=esc(c.name||"");
+  if(!a||a.id!="ftitle")document.getElementById("fname").innerHTML="<input type='text' id='ftitle' maxlength='16' value=\""+n
+   +"\" data-v=\""+n+"\" placeholder='"+defName(view.ch,view.idx)+"' oninput='this.value=fitName(this.value)' onkeydown='nameKey(event,this)' onblur='nameCommit(this)'>";
   document.getElementById("budget").textContent="Biquads: "+c.used+" of "+c.budget+" used, "+c.free+" free";
   document.getElementById("add").disabled=!st.choices.some(function(o){return o.c<=c.free;});  // nothing fits any more
   var sig=JSON.stringify({gain:c.gain,gainBypass:c.gainBypass,slots:c.slots});

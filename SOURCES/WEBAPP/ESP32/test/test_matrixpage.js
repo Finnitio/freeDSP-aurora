@@ -122,6 +122,7 @@ async function main() {
   await filterFileTests();
   filterFileExportTests();
   filterLayoutTests();
+  await filterNameTests();
   headerLayoutTests();
   await presetUsedTests();
   await presetNameTests();
@@ -246,10 +247,11 @@ function inputOneOneTests() {
   context.plot = () => {};
   context.coeffs = () => {};
   context.openF("bus", 2);
-  assert.strictEqual(element("ftitle").textContent, "Input 1.1", "an unnamed Input 3 is titled Input 1.1");
+  assert.strictEqual(input("ftitle").value, "");
+  assert.strictEqual(input("ftitle").placeholder, "Input 1.1", "an unnamed Input 3 is titled Input 1.1");
   context.st.buses[3].name = "Mains R";
   context.openF("bus", 3);
-  assert.strictEqual(element("ftitle").textContent, "Mains R");
+  assert.strictEqual(input("ftitle").value, "Mains R");
   context.view = null;
 }
 
@@ -473,7 +475,8 @@ function input(id) {
   const a = rendered().find((x) => x.id === id);
   if (!a) throw new Error("no input " + id);
   const el = { id, tagName: "INPUT", type: a.type, value: a.value, dataset: {},
-    className: a.class || "", closest: () => true };
+    placeholder: a.placeholder, className: a.class || "", closest: () => true,
+    blur() { if (context.document.activeElement === this) focus(null); } };
   for (const k in a) if (k.startsWith("data-")) el.dataset[k.slice(5)] = a[k];
   el.onkeydown = handler(a.onkeydown);
   el.onblur = handler(a.onblur);
@@ -806,6 +809,9 @@ function filterLayoutTests() {
   assert(/body\.wide\{[^}]*max-width:none/.test(css), "body.wide lifts the 640 px limit");
   assert(/body\.wide #slots\{[^}]*grid-template-columns:repeat\(auto-fill,minmax\(min\(300px,100%\),1fr\)\)/.test(css),
     "the Slots fill ~300 px columns left to right and wrap");
+  assert(/body\.wide #top\{[^}]*grid-template-columns:repeat\(auto-fill,minmax\(min\(300px,100%\),1fr\)\)/.test(css),
+    "Gain, Polarity and Delay sit in one row on the Slots' grid, each a Slot card wide");
+  assert(/body\.wide #top \.slot\{margin:0\}/.test(css), "the grid gap spaces the blocks");
   context.document.getElementById = element;
   context.st = sample();
   context.coeffs = () => {};
@@ -830,6 +836,106 @@ function filterLayoutTests() {
   context.closeF();
   assert.strictEqual(body.className, "", "Back restores the 640 px Matrix page");
   context.draw = draw;
+}
+
+// ---- Filter page title: the Channel name is a text field like the name on the Matrix page.
+// Commit on Enter or leaving the field (Back included), Escape restores, empty shows the default name.
+async function filterNameTests() {
+  context.document.getElementById = element;
+  context.document.activeElement = null;
+  context.draw = realDraw;
+  context.plot = () => {};
+  context.coeffs = () => {};
+  context.view = null;
+  context.activePreset = 2;
+  context.st = sample();
+  context.st.buses.push({ name: "", after: 0, used: 0, budget: 10, free: 10, slots: [] });
+  const sent = [];
+  context.fetch = (url, options) => {
+    const body = JSON.parse(options.body);
+    sent.push(body);
+    const s = JSON.parse(JSON.stringify(context.st));
+    (body.ch == "bus" ? s.buses : s.outs)[body.idx].name = body.name;
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(s)) });
+  };
+  const title = () => input("ftitle");
+  const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
+
+  context.openF("bus", 1);
+  assert.strictEqual(title().value, "", "an empty name stays empty");
+  assert.strictEqual(title().placeholder, "Input 1.1", "the default name shows greyed out");
+  assert.strictEqual(rendered().find((a) => a.id == "ftitle").maxlength, "16");
+  const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert(/#ftitle\{[^}]*font-size:18px/.test(css), "the field has the heading's size (dark.css sets 14px on *)");
+  assert(/#ftitle\{[^}]*border:1px solid transparent/.test(css) && /#ftitle:hover,#ftitle:focus\{border-color:#808080\}/.test(css),
+    "a border only on hover or focus");
+
+  // Enter commits once, against the open Channel and the active Preset.
+  context.openF("out", 0);
+  assert.strictEqual(title().value, "Out 1");
+  let el = title();
+  focus(el);
+  type(el, "Woofer L");
+  key(el, "Enter");
+  await settle();
+  assert.deepStrictEqual(sent, [{ ch: "out", idx: 0, preset: 2, name: "Woofer L" }]);
+  assert.strictEqual(title().value, "Woofer L");
+
+  // Escape restores the old name and sends nothing.
+  el = title();
+  focus(el);
+  type(el, "xyz");
+  key(el, "Escape");
+  await settle();
+  assert.strictEqual(sent.length, 1, "Escape sends nothing");
+  assert.strictEqual(context.document.activeElement, null, "Escape leaves the field");
+  assert.strictEqual(title().value, "Woofer L");
+
+  // A name is cut to 16 bytes, whole characters only; leaving the field commits.
+  el = title();
+  focus(el);
+  type(el, "\u00c4".repeat(9));
+  focus(null);
+  await settle();
+  assert.strictEqual(sent.pop().name, "\u00c4".repeat(8));
+
+  // Not redrawn while typed in; follows the model (a Filter file import) once left.
+  el = title();
+  focus(el);
+  type(el, "Typing");
+  context.st.outs[0].name = "Imported";
+  context.draw();
+  assert.strictEqual(title().value, "Typing", "no rebuild under the typing user");
+  key(el, "Escape");
+  context.draw();
+  assert.strictEqual(title().value, "Imported");
+
+  // Back while the field is being edited saves the name, once; the Matrix row shows it.
+  const before = sent.length;
+  el = title();
+  focus(el);
+  type(el, "Mid");
+  context.closeF();
+  focus(null);  // the hidden field loses the focus after Back
+  await settle();
+  assert.deepStrictEqual(sent.slice(before), [{ ch: "out", idx: 0, preset: 2, name: "Mid" }], "Back saves once");
+  assert(/value="Mid"/.test(element("outs").innerHTML), element("outs").innerHTML);
+
+  // Input 1.1 can be renamed and cleared again.
+  context.openF("bus", 1);
+  el = title();
+  focus(el);
+  type(el, "Mains L");
+  key(el, "Enter");
+  await settle();
+  el = title();
+  focus(el);
+  type(el, "");
+  key(el, "Enter");
+  await settle();
+  assert.deepStrictEqual(sent.slice(-2).map((b) => [b.ch, b.idx, b.name]), [["bus", 1, "Mains L"], ["bus", 1, ""]]);
+  assert.strictEqual(title().value, "");
+  context.closeF();
 }
 
 // ---- Autosave is the only save: Export/Import of a Preset file is the only manual save/load.
