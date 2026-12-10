@@ -2589,14 +2589,15 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
   assert(m.savePreset() == before);
 }
 
-// The page shows Input 3/4 with "after Input 1/2" and without Source, mute and gain.
+// The page shows Input 3/4 as "Input 1.1"/"Input 2.1" (their default names) and without Source, mute and gain.
 static void filterOnlyInputsReportTheInputTheyFollow()
 {
   FakePort port;
   MatrixModel m(port, 4, 8, 4, 0, 2);
   DynamicJsonDocument st = stateOf(m);
   assert(st["nbus"] == 4 && st["buses"].size() == 4);
-  assert(std::string(st["buses"][2]["name"].as<const char*>()) == "Input 3");
+  assert(std::string(st["buses"][2]["name"].as<const char*>()) == "Input 1.1");
+  assert(std::string(st["buses"][3]["name"].as<const char*>()) == "Input 2.1");
   assert(st["buses"][2]["after"] == 0 && st["buses"][3]["after"] == 1);
   for (int b = 2; b < 4; b++)
   {
@@ -2699,8 +2700,8 @@ static void filterOnlyInputsHaveOnlyTheFiltersCell()
   DynamicJsonDocument st = stateOf(m);
   assert(cell(st, 0, "mute", 2, "bus") == "n/a" && cell(st, 0, "gain", 3, "bus") == "n/a");
   assert(cell(st, 0, "filters", 2, "bus") == "off" && cell(st, 0, "mute", 1, "bus") == "off");
-  assert(tick(m, 0, "mute", 2, true, "bus") == "Input 3 has no mute");
-  assert(tick(m, 0, "gain", 3, true, "bus") == "Input 4 has no gain");
+  assert(tick(m, 0, "mute", 2, true, "bus") == "Input 1.1 has no mute");  // its name
+  assert(tick(m, 0, "gain", 3, true, "bus") == "Input 2.1 has no gain");
 
   assert(tick(m, 0, "filters", 2, true, "bus").empty());  // Input 3 is the reference
   assert(tick(m, 0, "filters", 0, true, "bus").empty());
@@ -2768,7 +2769,7 @@ static void inputLinksCopyAndPropagateLikeOutputLinks()
 
   // Input 3 is held by Input A for filters; another Input Link can't take it
   assert(link(m, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
-  assert(tick(m, 1, "filters", 2, true, "bus") == "Input 3 is in Input A for filters");
+  assert(tick(m, 1, "filters", 2, true, "bus") == "Input 1.1 is in Input A for filters");
   st = stateOf(m);
   assert(cell(st, 1, "filters", 2, "bus") == "held by Input A");
   assert(cell(st, 1, "mute", 2, "bus") == "n/a" && cell(st, 1, "filters", 3, "bus") == "off");
@@ -2787,13 +2788,13 @@ static void inputLinksCopyAndPropagateLikeOutputLinks()
   assert(std::string(linkOf(st, "bus", 0)["name"].as<const char*>()) == "Input B");
 }
 
-// The route mux of the matrix plugin: Input 1, Input 2, Input 1+2, Input 3, Input 4.
+// The route mux of the matrix plugin: Input 1, Input 2, Input 1+2, Input 3, Input 4 (shown as Input 1.1, 2.1).
 static void outputsRouteFromInput3And4()
 {
   FakePort port;
   MatrixModel m(port, 4, 8, 4, 0, 2);
   DynamicJsonDocument st = stateOf(m);
-  const char* labels[] = { "Input 1", "Input 2", "Input 1+2", "Input 3", "Input 4" };
+  const char* labels[] = { "Input 1", "Input 2", "Input 1+2", "Input 1.1", "Input 2.1" };
   assert(st["routes"].size() == 5);
   for (int r = 0; r < 5; r++)
     assert(std::string(st["routes"][r].as<const char*>()) == labels[r]);

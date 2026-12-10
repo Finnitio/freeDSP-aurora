@@ -130,6 +130,7 @@ async function main() {
   evaluationTests();
   namingTests();
   filterOnlyInputTests();
+  inputOneOneTests();
   routeTests();
   await linksPageTests();
   await inputLinksGridTests();
@@ -161,21 +162,22 @@ function routeTests() {
   context.draw = realDraw;
   context.view = null;
   context.st = sample();
-  context.st.routes = ["Input 1", "Input 2", "Input 1+2", "Input 3", "Input 4"];
+  context.st.routes = ["Input 1", "Input 2", "Input 1+2", "Input 1.1", "Input 2.1"];
   context.st.outs[0].route = 3;
   context.draw();
   const out = element("outs").innerHTML;
-  const route = out.match(/<select onchange="send\('out',0,\{route:[^"]*\)">([\s\S]*?)<\/select>/);
+  const route = out.match(/<select class='src' onchange="send\('out',0,\{route:[^"]*\)">([\s\S]*?)<\/select>/);
   assert(route, "Output 1 has a route select: " + out);
   const options = [...route[1].matchAll(/<option value='(\d+)'( selected)?>([^<]*)<\/option>/g)];
   assert.deepStrictEqual(options.map((m) => [m[1], m[3]]),
-    [["0", "Input 1"], ["1", "Input 2"], ["2", "Input 1+2"], ["3", "Input 3"], ["4", "Input 4"]]);
-  assert.deepStrictEqual(options.filter((m) => m[2]).map((m) => m[3]), ["Input 3"]);
+    [["0", "Input 1"], ["1", "Input 2"], ["2", "Input 1+2"], ["3", "Input 1.1"], ["4", "Input 2.1"]]);
+  assert.deepStrictEqual(options.filter((m) => m[2]).map((m) => m[3]), ["Input 1.1"]);
   context.view = null;
 }
 
-// ---- Input 3/4 (ADR 0007): filter-only rows show their name, the Input they follow and the
-// Filter button, but no Source, Mute or dB field; their Filter page has no gain block.
+// ---- Input 3/4 (ADR 0007): filter-only rows show their name, the Input they follow (a disabled
+// select in the Source column) and the Filter button, but no Source, Mute or dB field; their Filter
+// page has no gain block.
 function filterOnlyInputTests() {
   context.document.getElementById = element;
   context.document.activeElement = null;
@@ -184,11 +186,12 @@ function filterOnlyInputTests() {
   context.st = sample();
   context.st.buses.push({ name: "Mains L", after: 0, used: 0, budget: 10, free: 10, slots: [] });
   context.draw();
-  const rows = element("buses").innerHTML.split("<div class='row'>").slice(1);
+  const rows = element("buses").innerHTML.split("<div class='row crow'>").slice(1);
   assert.strictEqual(rows.length, 2);
   const in3 = rows[1];
   assert(/value="Mains L"/.test(in3), in3);
-  assert(/after Input 1/.test(visibleText(in3)), "Input 3 says which Input it follows: " + in3);
+  const follows = in3.match(/<select class='src' disabled>([\s\S]*?)<\/select>/);
+  assert(follows && follows[1] == "<option>Input 1</option>", "Input 3 says which Input it follows: " + in3);
   assert(/openF\('bus',1\)/.test(in3) && />Filter</.test(in3), "Input 3 has the Filter button");
   assert(!/source/.test(in3), "no Source dropdown");
   assert(!/mute/i.test(in3.replace(/class='mute'/g, "")), "no Mute button: " + in3);
@@ -202,6 +205,52 @@ function filterOnlyInputTests() {
     "the Filter page of Input 3 has no gain block: " + element("top").innerHTML);
   context.cf = { fs: 48000, bq: [[0.5000000596046448, 0, 0, 0, 0]] };
   assert(Math.abs(context.mag(1000) - -6.0205988778409525) < 1e-12, "the plot of Input 3 has no Channel gain");
+  context.view = null;
+}
+
+// ---- Input 3/4 are shown as "Input 1.1"/"Input 2.1" (GLOSSARY: Input channel), their rows line up
+// with Input 1/2: name, Source column, Mute column, Filter button in the same grid columns.
+function inputOneOneTests() {
+  context.document.getElementById = element;
+  context.document.activeElement = null;
+  context.draw = realDraw;
+  context.view = null;
+  context.st = sample();
+  const filterOnly = (after) => ({ name: "", after, used: 0, budget: 10, free: 10, slots: [] });
+  context.st.buses = [context.st.buses[0], Object.assign({}, context.st.buses[0], { name: "Input 2" }),
+    filterOnly(0), filterOnly(1)];
+  assert.deepStrictEqual([0, 1, 2, 3].map((i) => context.defName("bus", i)),
+    ["Input 1", "Input 2", "Input 1.1", "Input 2.1"]);
+  assert.strictEqual(context.defName("out", 0), "Output 1");
+  assert.strictEqual(context.defName("out", 7), "Output 8");
+
+  context.draw();
+  const rows = element("buses").innerHTML.split("<div class='row crow'>").slice(1);
+  assert.strictEqual(rows.length, 4, "every Input row is a grid row: " + element("buses").innerHTML);
+  // the cells of a row in order: an <option> list counts as part of its select
+  const cellsOf = (row) => [...row.replace(/<option[^]*?<\/option>/g, "").matchAll(/<(input|select|button|span)\b([^>]*)>/g)]
+    .map((m) => m[1] + (/class='(\w+)/.exec(m[2]) || ["", ""])[1]);
+  assert.deepStrictEqual(cellsOf(rows[0]), ["inputname", "selectsrc", "buttonmute", "buttonmute", "inputnum", "span"]);
+  for (const r of [2, 3]) {
+    assert.deepStrictEqual(cellsOf(rows[r]), ["inputname", "selectsrc", "spanph", "buttonmute"],
+      "Input " + (r - 1) + ".1: the Filter button sits in Input 1/2's Filter column: " + rows[r]);
+    assert(/>Filter</.test(rows[r]));
+  }
+  assert(/<select class='src' disabled><option>Input 2<\/option><\/select>/.test(rows[3]), rows[3]);
+
+  const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert(/\.crow\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\) 56px 56px 76px 20px/.test(css),
+    "name and Source columns share the width left by fixed Mute, Filter and dB columns");
+  assert(/select\.src:disabled\{[^}]*opacity:1/.test(css), "the disabled select stays readable");
+  assert(!/\.after\b/.test(css) && !/class='after'/.test(header), "no more \"after Input n\" text");
+
+  context.plot = () => {};
+  context.coeffs = () => {};
+  context.openF("bus", 2);
+  assert.strictEqual(element("ftitle").textContent, "Input 1.1", "an unnamed Input 3 is titled Input 1.1");
+  context.st.buses[3].name = "Mains R";
+  context.openF("bus", 3);
+  assert.strictEqual(element("ftitle").textContent, "Mains R");
   context.view = null;
 }
 
@@ -363,7 +412,8 @@ async function inputLinksGridTests() {
     "the Inputs side has Mute, Filters, Gain; a single tick is incomplete");
   assert.deepStrictEqual(heads(1), [["Mute", false], ["Filters", false], ["Gain", false]]);
   const text = visibleText(html);
-  assert(/1 Input 1[^]*2 Input 2[^]*3 Mains L[^]*4 Mains R/.test(text), "Input 1-4 are the rows: " + text);
+  assert(/1 Input 1[^]*2 Input 2[^]*1\.1 Mains L[^]*2\.1 Mains R/.test(text),
+    "Input 1, 2, 1.1, 2.1 are the rows: " + text);
   const c = cells(html);
   assert.strictEqual(c.length, 2 * 4 * 3);
   const at = (card, aspect, ch) => c[card * 12 + ch * 3 + ["mute", "filters", "gain"].indexOf(aspect)];

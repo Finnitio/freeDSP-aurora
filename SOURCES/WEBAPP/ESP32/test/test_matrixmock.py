@@ -72,7 +72,7 @@ def test_state_has_what_the_page_reads(url):
 
 def test_names_say_input_and_output_channels(url):
     s = state(url)
-    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2', 'Input 3', 'Input 4']
+    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2', 'Input 1.1', 'Input 2.1']
     assert [b['name'] for b in s['buses']][:2] == ['Input 1', 'Input 2']
     call(url, '/matrix', {'link': {'side': 'bus', 'op': 'add'}})
     status, body = call(url, '/matrix', {'link': {'side': 'bus', 'i': 0, 'aspect': 'delay', 'ch': 0, 'on': True}})
@@ -82,7 +82,7 @@ def test_names_say_input_and_output_channels(url):
 
 def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
     s = state(url)
-    assert s['nbus'] == 4 and [b['name'] for b in s['buses']] == ['Input 1', 'Input 2', 'Input 3', 'Input 4']
+    assert s['nbus'] == 4 and [b['name'] for b in s['buses']] == ['Input 1', 'Input 2', 'Input 1.1', 'Input 2.1']
     assert [b.get('after') for b in s['buses']] == [None, None, 0, 1]
     for b in s['buses'][2:]:
         assert not {'source', 'mute', 'gain', 'gainBypass'} & set(b)
@@ -103,7 +103,7 @@ def test_serves_four_input_channels_of_which_input_3_4_are_filter_only(url):
     assert link(url, side='bus', op='add')[0] == 200
     cells = state(url)['links']['bus']['links'][0]['cells']
     assert cells['mute'] == [False, False, 'n/a', 'n/a'] and cells['filters'] == [False] * 4
-    assert link(url, side='bus', i=0, aspect='gain', ch=2, on=True) == (400, 'Input 3 has no gain')
+    assert link(url, side='bus', i=0, aspect='gain', ch=2, on=True) == (400, 'Input 1.1 has no gain')
     assert link(url, side='bus', i=0, aspect='filters', ch=2, on=True)[0] == 200
 
 
@@ -281,10 +281,10 @@ def test_input_links_tick_copy_and_follow(url):
     assert s['buses'][3]['used'] == 0
     # a second Input Link sees Input 3 held
     assert link(url, side='bus', op='add')[0] == 200
-    assert link(url, side='bus', i=1, aspect='filters', ch=2, on=True) == (400, 'Input 3 is in Input A for filters')
+    assert link(url, side='bus', i=1, aspect='filters', ch=2, on=True) == (400, 'Input 1.1 is in Input A for filters')
     assert state(url)['links']['bus']['links'][1]['cells']['filters'] == ['held by Input A', False,
                                                                          'held by Input A', False]
-    assert link(url, side='bus', i=1, aspect='mute', ch=3, on=True) == (400, 'Input 4 has no mute')
+    assert link(url, side='bus', i=1, aspect='mute', ch=3, on=True) == (400, 'Input 2.1 has no mute')
     # deleting keeps the values
     assert link(url, side='bus', i=0, op='del')[0] == 200
     call(url, '/matrix', {'ch': 'bus', 'idx': 0, 'gain': 0, 'preset': 0})

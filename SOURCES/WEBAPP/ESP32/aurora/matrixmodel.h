@@ -378,6 +378,9 @@ private:
   const Channel* channels( MatrixChannelKind kind ) const { return kind == MATRIX_BUS ? bus_ : out_; }
   /*! The Input channel a filter-only Input channel follows (ADR 0007), -1 for one with a gain block. */
   int followed( int bus ) const { return bus < nbusGain_ || nbusGain_ == 0 ? -1 : ( bus - nbusGain_ ) % nbusGain_; }
+  /*! The UI label and default name of an Input channel: "Input 1", "Input 2"; a filter-only one
+   *  is shown as the k-th one after the Input it follows: Input 3/4 are "Input 1.1"/"Input 2.1". */
+  void busLabel( int bus, char* buf, size_t size ) const;
   /*! Inputs of the Outputs' route mux, in mux order: Input 1, Input 2, Input 1+2, then the
    *  Input channels after Input 2 (Input 3, Input 4). */
   int numRoutes( void ) const { return nbus_ >= 2 ? nbus_ + 1 : nbus_; }
