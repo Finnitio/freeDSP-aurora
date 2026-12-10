@@ -305,7 +305,10 @@ static void startAP()
 static void stopAP()
 {
   dnsServer.stop();
-  if(!WiFi.softAPdisconnect(true))  // true: AP_STA -> STA
+  // true: AP_STA -> STA. Its result can't be used: core 1.0.6 reports a
+  // failure even when the AP stopped, so check the mode instead.
+  WiFi.softAPdisconnect(true);
+  if(WiFi.getMode() & WIFI_MODE_AP)
     Serial.println(F("[ERROR] Stopping the AP failed"));
   Serial.println(F("AP stopped (AP off while connected)"));
   apUp = false;
@@ -338,21 +341,25 @@ void myWiFiTask(void *pvParameters)
   bool wasConnected = false;
   wl_status_t lastState = WL_CONNECTED;
   StaRetry staRetry;
-  ApSwitch apSwitch;  // "AP off while connected"; the AP is up after startAP() below
   // Credentials STA currently uses; empty SSID = STA off (pure AP)
   String ssid = Settings.ssid;
   String password = Settings.password;
+  // "AP off while connected". With a stored network the STA joins first and
+  // the AP waits for that join, so it can't hold the radio on its own channel.
+  ApSwitch apSwitch(ssid.length() == 0);
 
   // Credentials live in our settings file; don't let the core copy them to NVS
   // and don't let it reconnect on its own (it would scan forever and drag the
   // AP channel along). Reconnects are driven by StaRetry below.
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
-  // WiFi is never switched off. The AP is only dropped while connected if the
-  // user enabled "AP off while connected" (ApSwitch below).
-  WiFi.mode(ssid.length() > 0 ? WIFI_AP_STA : WIFI_AP);
+  // WiFi is never switched off. With a stored network the STA joins first; the
+  // AP follows once the join is over, and is only dropped while connected if
+  // the user enabled "AP off while connected" (ApSwitch below).
+  WiFi.mode(ssid.length() > 0 ? WIFI_STA : WIFI_AP);
   WiFi.setHostname(AP_HOSTNAME);
-  startAP();
+  if(ssid.length() == 0)
+    startAP();
 
   // Start server
   server.begin();
@@ -379,11 +386,12 @@ void myWiFiTask(void *pvParameters)
 
     wl_status_t state = WiFi.status();
     bool connected = (state == WL_CONNECTED);
-    // Before the STA retry, so a restarted AP's mode change can't abort a new attempt
-    switch(apSwitch.update(Settings.apOffWhileConnected && ssid.length() > 0, connected, millis()))
+    // Before the STA retry, so a started AP's mode change can't abort a new attempt
+    const bool bootJoin = ssid.length() > 0 && staRetry.bootJoinPending(millis());
+    switch(apSwitch.update(Settings.apOffWhileConnected && ssid.length() > 0, connected, millis(), bootJoin))
     {
     case ApSwitch::START:
-      Serial.println(F("Restarting the AP"));
+      Serial.println(F("Starting the AP"));
       WiFi.mode(WIFI_AP_STA);
       startAP();
       break;

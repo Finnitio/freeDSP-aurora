@@ -94,8 +94,50 @@ static void graceSurvivesTheMillisWrap()
   assert(ap.update(OPTION_ON, true, 0xFFFFF000u + 30000u) == ApSwitch::STOP);
 }
 
+// Boot with a stored network: the AP starts down and waits for the boot join.
+static const bool JOINING = true;
+static const bool JOIN_OVER = false;
+
+static void bootJoinHoldsTheApDown()
+{
+  ApSwitch ap(false);
+  assert(!ap.apUp());
+  assert(ap.update(OPTION_OFF, false, 0, JOINING) == ApSwitch::NONE);
+  assert(ap.update(OPTION_OFF, false, 14999, JOINING) == ApSwitch::NONE);
+  assert(!ap.apUp());
+}
+
+static void failedBootJoinStartsTheAp()
+{
+  ApSwitch ap(false);
+  ap.update(OPTION_ON, false, 0, JOINING);
+  assert(ap.update(OPTION_ON, false, 15000, JOIN_OVER) == ApSwitch::START);
+  assert(ap.apUp());
+}
+
+// Option off: the AP comes up after the join, on the router's channel.
+static void joinedWithOptionOffStartsTheAp()
+{
+  ApSwitch ap(false);
+  assert(ap.update(OPTION_OFF, true, 3000, JOIN_OVER) == ApSwitch::START);
+  assert(ap.apUp());
+}
+
+static void joinedWithOptionOnKeepsTheApDown()
+{
+  ApSwitch ap(false);
+  assert(ap.update(OPTION_ON, true, 3000, JOIN_OVER) == ApSwitch::NONE);
+  assert(ap.update(OPTION_ON, true, 600000, JOIN_OVER) == ApSwitch::NONE);
+  assert(!ap.apUp());
+  assert(ap.update(OPTION_ON, false, 700000, JOIN_OVER) == ApSwitch::START);  // lost
+}
+
 int main()
 {
+  bootJoinHoldsTheApDown();
+  failedBootJoinStartsTheAp();
+  joinedWithOptionOffStartsTheAp();
+  joinedWithOptionOnKeepsTheApDown();
   apStartsUp();
   optionOffKeepsTheApUpWhileConnected();
   connectedApStopsAfterTheGracePeriod();

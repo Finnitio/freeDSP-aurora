@@ -53,8 +53,33 @@ static void lostConnectionGetsFreshAttempts()
   assert(retry.update(false, 145000) == StaRetry::STOP);
 }
 
+// The boot join: the AP waits for the first attempt, so it can't hold the
+// radio on its own channel while the STA joins.
+static void bootJoinIsPendingUntilTheFirstAttemptEnds()
+{
+  StaRetry retry;
+  assert(retry.bootJoinPending(0));                        // before the first update
+  retry.update(false, 0);
+  assert(retry.bootJoinPending(14999));
+  assert(!retry.bootJoinPending(15000));                   // first attempt timed out
+  retry.update(false, 15000);                              // 2nd attempt
+  assert(!retry.bootJoinPending(15250));                   // over for good
+}
+
+static void bootJoinEndsWhenConnected()
+{
+  StaRetry retry;
+  retry.update(false, 0);
+  retry.update(true, 5000);
+  assert(!retry.bootJoinPending(5000));
+  retry.update(false, 60000);                              // link lost later
+  assert(!retry.bootJoinPending(60250));                   // not a boot join again
+}
+
 int main()
 {
+  bootJoinIsPendingUntilTheFirstAttemptEnds();
+  bootJoinEndsWhenConnected();
   lostConnectionGetsFreshAttempts();
   firstUpdateStartsConnecting();
   unreachableNetworkStopsAfterThreeAttempts();

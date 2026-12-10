@@ -23,6 +23,7 @@ public:
   {
     if( connected )
     {
+      bootJoinDone = true;
       state = CONNECTED;
       failures = 0;
       return NONE;
@@ -37,6 +38,7 @@ public:
     case CONNECTING:
       if( nowMs - stateSinceMs < ATTEMPT_TIMEOUT_MS )
         return NONE;
+      bootJoinDone = true;
       if( ++failures < MAX_FAILURES )
         return begin( nowMs );
       state = STOPPED;
@@ -54,6 +56,18 @@ public:
     }
   }
 
+  //----------------------------------------------------------------------------
+  /*! True until the first attempt after boot has connected or timed out at
+   *  nowMs. The AP waits for it, so it can't hold the radio on its own
+   *  channel while the STA joins.
+   */
+  bool bootJoinPending( uint32_t nowMs ) const
+  {
+    if( bootJoinDone )
+      return false;
+    return state != CONNECTING || nowMs - stateSinceMs < ATTEMPT_TIMEOUT_MS;
+  }
+
 private:
   enum State { START, CONNECTING, CONNECTED, STOPPED };
 
@@ -67,6 +81,7 @@ private:
   State state = START;
   uint32_t stateSinceMs = 0;
   int failures = 0;
+  bool bootJoinDone = false;
 };
 
 #endif
