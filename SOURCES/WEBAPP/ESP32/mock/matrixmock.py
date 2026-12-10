@@ -835,7 +835,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200)
             if path == '/mvol':
                 if is_num(doc.get('vol')):
-                    m.vol = max(-80.0, min(0.0, float(doc['vol'])))
+                    m.vol = max(-80.0, min(20.0, float(doc['vol'])))
                 return self.send(200)
             w = self.server.wifi
             if path == '/wifi':

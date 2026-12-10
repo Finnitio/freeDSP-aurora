@@ -21,6 +21,10 @@ input.name{height:30px}
 select{flex:1 1 80px;min-width:0;width:80px;height:30px;border:1px solid #808080;border-radius:2px;color:#fff}
 .gain{flex:2 1 100px;min-width:0}
 .gv{flex:0 0 64px;text-align:right}
+/* Master volume: -80..+20 dB, a line marks 0 dB (80% along the track, which is inset by half a thumb) */
+.volw{position:relative;display:flex;align-items:center}
+.volw input{width:100%;margin:0}
+.volw::after{content:"";position:absolute;left:calc(8px + (100% - 16px) * .8);top:2px;bottom:2px;width:2px;margin-left:-1px;background:#c08040;pointer-events:none}
 input.num{flex:0 0 76px;width:76px;height:30px;text-align:right}
 button.mute{width:56px;height:30px;border-top-width:1px}
 button.on{background-color:#802020}
@@ -85,7 +89,7 @@ body.wide #top .slot{margin:0}
 <div class="grp">
 <div id="pname"></div>
 <div class="row"><div id="presets" class="row" style="margin:0"></div><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
-<div class="row"><span class="lbl">Vol</span><input type="range" id="vol" class="gain" min="-80" max="0" step="0.5" value="-60" oninput="sendVol(this.value)"><span class="gv" id="volv"></span></div>
+<div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="vol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)"></span><span class="gv" id="volv"></span></div>
 </div>
 <div class="grp">
 <h2>Input channels</h2>
@@ -135,7 +139,7 @@ body.wide #top .slot{margin:0}
 </div></div>
 <div id="abt" style="display:none"><div class="box">
 <h2>A/B test</h2>
-<div class="row"><span class="lbl">Vol</span><input type="range" id="tvol" class="gain" min="-80" max="0" step="0.5" value="-60" oninput="sendVol(this.value)"><span class="gv" id="tvolv"></span></div>
+<div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="tvol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)"></span><span class="gv" id="tvolv"></span></div>
 <div id="tmsg"></div>
 <div id="tset">
 <p>Tick 2 to 4 Presets. Each Round plays them behind the labels 1-4 in a new order; pick the one you like best.</p>
@@ -168,7 +172,7 @@ function load(){
 }
 function showVol(v){
   document.getElementById("vol").value=document.getElementById("tvol").value=v;  // tvol: the Preset test overlay
-  document.getElementById("volv").textContent=document.getElementById("tvolv").textContent=parseFloat(v).toFixed(1)+" dB";
+  document.getElementById("volv").textContent=document.getElementById("tvolv").textContent=(v>0?"+":"")+parseFloat(v).toFixed(1)+" dB";  // a boost shows its sign
 }
 // The master volume is global, not part of a Preset: it is sent during a Preset switch too.
 var vt=0,vp=null;

@@ -122,6 +122,7 @@ async function main() {
   await filterFileTests();
   filterFileExportTests();
   filterLayoutTests();
+  masterVolumeTests();
   await filterNameTests();
   headerLayoutTests();
   frameTests();
@@ -805,6 +806,30 @@ function headerLayoutTests() {
 // ---- Matrix page frames: Presets+Vol, Input channels, Output channels and SPDIF out each sit in
 // a frame (1 px white border, 8 px padding) with their heading inside; WiFi/Links/Test below them.
 // The SPDIF out select does not stretch over the whole row (it has the Source select's size).
+// ---- Master volume: the matrix Plugin reaches +20 dB; both sliders mark 0 dB and a boost shows its sign.
+function masterVolumeTests() {
+  const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];
+  for (const id of ["vol", "tvol"]) {
+    const m = header.match(new RegExp('<span class="gain volw"><input type="range" id="' + id + '"([^>]*)></span>'));
+    assert(m, id + " sits in the 0 dB marker wrapper");
+    const a = attrs(m[1]);
+    assert.deepStrictEqual([a.min, a.max, a.step], ["-80", "20", "0.5"], id + ": -80..+20 dB in 0.5 dB steps");
+  }
+  // The marker sits at 0 dB: (0 - min) / (max - min) = 80 % along the track.
+  assert(/\.volw::after\{[^}]*left:calc\(8px \+ \(100% - 16px\) \* \.8\)/.test(css), "the 0 dB line is 80 % along the track");
+  const shown = {};
+  const getEl = context.document.getElementById;
+  context.document.getElementById = (id) => (shown[id] = shown[id] || { value: "", textContent: "" });
+  context.showVol("20");
+  assert.strictEqual(shown.volv.textContent, "+20.0 dB");
+  assert.strictEqual(shown.tvolv.textContent, "+20.0 dB");
+  context.showVol("0");
+  assert.strictEqual(shown.volv.textContent, "0.0 dB");
+  context.showVol(-60);
+  assert.strictEqual(shown.volv.textContent, "-60.0 dB");
+  context.document.getElementById = getEl;
+}
+
 function frameTests() {
   const main = header.match(/<div id="main">([\s\S]*?)\n<\/div>\n<div id="flt"/)[1];
   const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];

@@ -34,6 +34,7 @@
 #include "apconfig.h"
 #include "i2cworker.h"
 #include "matrix.h"
+#include "mastervolume.h"
 #include "pendingredraw.h"
 #include "heapreadout.h"
 
@@ -764,8 +765,9 @@ void queue_prev_preset(void) {
 
 void increase_volume(void) {
   masterVolume.val += 0.5f;
-  if( masterVolume.val > 0.f )
-    masterVolume.val = 0.f;
+  const float maxDb = masterVolumeMaxDb( isMatrixPlugin() );
+  if( masterVolume.val > maxDb )
+    masterVolume.val = maxDb;
   setMasterVolume();
   matrixMasterVolumeChanged();
 }

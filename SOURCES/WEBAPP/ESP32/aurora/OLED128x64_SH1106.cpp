@@ -9,6 +9,7 @@
 #include "config.h"
 #include "OLED128x64_SH1106.h"
 #include "matrix.h"
+#include "mastervolume.h"
 
 extern String getCurrentVirtualInputName(void);
 extern String currentPlugInName;
@@ -105,8 +106,8 @@ void OLED128x64_SH1106::drawUI(const char* plugin, const char* ip, const int cur
       u8g2.drawLine(13, 45, 31, 45);
     }
     char buf[10];
-    dtostrf(vol, 4, 1, buf);
-    u8g2.drawStr(60, 20, buf);
+    formatVolumeDb(vol, buf, sizeof(buf));
+    u8g2.drawStr(114 - u8g2.getStrWidth(buf), 20, buf);  // right-aligned before "dB": "+20.0" is wider than "-60.0"
 
     u8g2.setFont(u8g2_font_helvR08_tf);
     u8g2.drawStr(116, 31, "dB");

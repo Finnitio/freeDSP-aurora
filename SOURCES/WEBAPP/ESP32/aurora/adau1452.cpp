@@ -8,6 +8,7 @@
 #include "i2cworker.h"
 #include "plugin.h"
 #include "matrix.h"
+#include "mastervolume.h"
 
 //==============================================================================
 /*!
@@ -351,7 +352,7 @@ void setMasterVolume( void )
 {
   if( masterVolume.addr != 0x0000 )
   {
-    if( (masterVolume.val >= -120.0) && (masterVolume.val <= 0.0) )
+    if( (masterVolume.val >= MASTER_VOLUME_MIN_DB) && (masterVolume.val <= masterVolumeMaxDb( isMatrixPlugin() )) )
     {
       uint16_t reg = masterVolume.addr;
       uint32_t rxval = convertTo824( pow( 10.0, masterVolume.val / 20.0 ) );

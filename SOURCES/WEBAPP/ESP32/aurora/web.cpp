@@ -1231,7 +1231,7 @@ void handlePostMasterVolumeJson( JsonObject root )
 
 
   // checked by validatePostMasterVolumeJson(): a refused value leaves the volume as it is
-  parseVolume( root["vol"].as<String>().c_str(), masterVolume.val );
+  parseVolume( root["vol"].as<String>().c_str(), masterVolume.val, masterVolumeMaxDb( isMatrixPlugin() ) );
 
   setMasterVolume();
   matrixMasterVolumeChanged();
@@ -1532,11 +1532,14 @@ void handlePostWifiConfigJson( JsonObject root )
 /*! Checks the WiFi (STA) credentials before they are queued. Returns a message
  *  for the UI or NULL.
  */
-/*! POST /mvol: a number in MASTER_VOLUME_MIN_DB..MASTER_VOLUME_MAX_DB (as text or number). */
+/*! POST /mvol: a number in MASTER_VOLUME_MIN_DB..masterVolumeMaxDb() (as text or number). */
 static const char* validatePostMasterVolumeJson( JsonObject root )
 {
   float db;
-  return parseVolume( root["vol"].as<String>().c_str(), db ) ? NULL : "vol must be a number from -120 to 0 dB";
+  const bool matrix = isMatrixPlugin();
+  if( parseVolume( root["vol"].as<String>().c_str(), db, masterVolumeMaxDb( matrix ) ) )
+    return NULL;
+  return matrix ? "vol must be a number from -120 to 20 dB" : "vol must be a number from -120 to 0 dB";
 }
 
 /*! POST /preset: "pre" is a Preset index 0..MAX_NUM_PRESETS-1. */
