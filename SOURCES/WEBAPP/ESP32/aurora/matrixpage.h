@@ -397,7 +397,7 @@ function openF(ch,i){view={ch:ch,idx:i};cf=null;cseq++;csig="";late=false;ferr([
   document.getElementById("fexport").href="/matrix/filterfile?ch="+ch+"&idx="+i;  // Filter file export
   drawF();}
 onresize=function(){if(view)plot();};  // the Filter view follows the window width
-function closeF(){var a=document.activeElement;if(a&&a.id=="ftitle")nameCommit(a);  // Back saves a name being typed
+function closeF(){var a=document.activeElement;if(a&&a.id=="ftitle")a.blur();  // Back leaves the field: its onblur saves a name being typed
   view=null;late=false;document.body.className="";
   document.getElementById("main").style.display="";document.getElementById("flt").style.display="none";draw();}
 // Filter file import replaces the open Channel's Filter row. The firmware checks the file and
@@ -478,17 +478,23 @@ function nameKey(e,el){
   if(e.key=="Enter"){e.preventDefault();el.blur();}
   else if(e.key=="Escape"){e.preventDefault();el.value=el.dataset.v;el.blur();}
 }
+// Commits once per change: a blur after the commit (or after Back closed the page) finds nothing new.
 function nameCommit(el){
+  if(!view)return;  // the Filter page is closed
   var v=fitName(el.value),d=el.dataset;
-  if(!view||v==d.v)return;
+  if(v==d.v){drawName(chan());return;}  // unchanged: show the model's name, maybe changed meanwhile
   if(editsBlocked()){el.value=d.v;return;}
   d.v=v;send(view.ch,view.idx,{name:v});
 }
+function drawName(c){
+  var n=esc(c.name||"");
+  document.getElementById("fname").innerHTML="<input type='text' id='ftitle' maxlength='16' value=\""+n
+   +"\" data-v=\""+n+"\" placeholder='"+defName(view.ch,view.idx)+"' oninput='this.value=fitName(this.value)' onkeydown='nameKey(event,this)' onblur='nameCommit(this)'>";
+}
 function drawF(){
   var c=chan();
-  var a=document.activeElement,n=esc(c.name||"");
-  if(!a||a.id!="ftitle")document.getElementById("fname").innerHTML="<input type='text' id='ftitle' maxlength='16' value=\""+n
-   +"\" data-v=\""+n+"\" placeholder='"+defName(view.ch,view.idx)+"' oninput='this.value=fitName(this.value)' onkeydown='nameKey(event,this)' onblur='nameCommit(this)'>";
+  var a=document.activeElement;
+  if(!a||a.id!="ftitle")drawName(c);
   document.getElementById("budget").textContent="Biquads: "+c.used+" of "+c.budget+" used, "+c.free+" free";
   document.getElementById("add").disabled=!st.choices.some(function(o){return o.c<=c.free;});  // nothing fits any more
   var sig=JSON.stringify({gain:c.gain,gainBypass:c.gainBypass,slots:c.slots});

@@ -934,13 +934,36 @@ async function filterNameTests() {
   context.draw();
   assert.strictEqual(title().value, "Imported");
 
-  // Back while the field is being edited saves the name, once; the Matrix row shows it.
-  const before = sent.length;
+  // Left without a change, the field shows the model's name, even one changed while it had focus.
+  el = title();
+  focus(el);
+  context.st.outs[0].name = "Renamed";
+  context.draw();
+  assert.strictEqual(title().value, "Imported", "no rebuild while it has focus");
+  focus(null);
+  assert.strictEqual(title().value, "Renamed", "redrawn from the model once left");
+  context.st.outs[0].name = "Imported";
+  context.draw();
+
+  // A stray second blur of a committed field sends nothing.
+  let before = sent.length;
+  el = title();
+  focus(el);
+  type(el, "Once");
+  key(el, "Enter");
+  el.onblur.call(el, {});
+  await settle();
+  assert.deepStrictEqual(sent.slice(before).map((b) => b.name), ["Once"], "one commit per change");
+
+  // Back while the field is being edited leaves it, which saves the name, once; the Matrix row shows it.
+  before = sent.length;
   el = title();
   focus(el);
   type(el, "Mid");
   context.closeF();
+  assert.notStrictEqual(context.document.activeElement, el, "Back leaves the field");
   focus(null);  // the hidden field loses the focus after Back
+  el.onblur.call(el, {});  // a late blur of the closed page's field
   await settle();
   assert.deepStrictEqual(sent.slice(before), [{ ch: "out", idx: 0, preset: 2, name: "Mid" }], "Back saves once");
   assert(/value="Mid"/.test(element("outs").innerHTML), element("outs").innerHTML);
