@@ -62,21 +62,32 @@ button:disabled{opacity:.4}
 #pname{margin:6px 0}
 #presetname{box-sizing:border-box;width:100%;height:36px;font-size:20px}  /* fixed height: an empty name moves nothing */
 #export{margin-left:auto}  /* Export/Import at the right end of the A-D row */
+.grp{border:1px solid #fff;padding:8px;margin:8px 0}  /* Presets, Input/Output channels, SPDIF out */
+.grp h2{margin-top:0}
+#spdif{flex:0 1 calc((100% - 235px)/2);min-width:118px}  /* ~ an Input channel's Source select (unwrapped row; 118 px at 400 px width) */
 </style>
 </head>
 <body onload="load()">
 <div class="top"><h1>Aurora DSP</h1></div>
 <div id="msg"></div>
 <div id="main">
+<div class="grp">
 <div id="pname"></div>
 <div class="row"><div id="presets" class="row" style="margin:0"></div><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
 <div class="row"><span class="lbl">Vol</span><input type="range" id="vol" class="gain" min="-80" max="0" step="0.5" value="-60" oninput="sendVol(this.value)"><span class="gv" id="volv"></span></div>
+</div>
+<div class="grp">
 <h2>Input channels</h2>
 <div id="buses"></div>
+</div>
+<div class="grp">
 <h2>Output channels</h2>
 <div id="outs"></div>
+</div>
+<div class="grp">
 <h2>SPDIF out</h2>
 <div class="row"><select id="spdif" onchange="send('spdif',0,{sel:parseInt(this.value)})"></select></div>
+</div>
 <div class="row"><button class="mute" onclick="openWifi()">WiFi</button><button class="mute" onclick="openL()">Links</button><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
 </div>
 <div id="flt" style="display:none">
