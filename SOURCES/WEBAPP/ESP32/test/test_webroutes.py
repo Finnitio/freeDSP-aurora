@@ -77,3 +77,11 @@ def test_web_cpp_streams_built_in_pages_from_flash():
     assert pages_sent_as_string(text) == []
     for page in ('matrixpage_html', 'fallback_html', 'webota_html'):
         assert 'send_P( 200, "text/html", %s )' % page in text
+
+
+# The device heap checks read free, lowest-since-boot and largest block over
+# HTTP while the page is used (matrix-links ticket 11).
+def test_web_cpp_serves_the_heap_readout():
+    with open(WEB_CPP, encoding='utf-8') as f:
+        text = f.read()
+    assert ('/heap', 'HTTP_GET') in routes(text)
