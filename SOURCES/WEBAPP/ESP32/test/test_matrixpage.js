@@ -818,8 +818,8 @@ function frameTests() {
   assert(!frames.some((f) => /openWifi\(\)/.test(f)), "WiFi/Links/Test are in no frame");
   assert(main.indexOf("openWifi()") > main.lastIndexOf('<div class="grp">'), "WiFi/Links/Test sit below the frames");
   assert(/\.grp h2\{[^}]*margin-top:0/.test(css), "a heading starts at the top of its frame");
-  const rule = css.match(/(^|\n)([^{}\n]*#spdif[^{}\n]*)\{([^}]*)\}/);
-  assert(rule && /flex:0 /.test(rule[3]), "the SPDIF out select does not grow over the whole row");
+  assert(/<div class="row crow"><span><\/span><select id="spdif" class="src"/.test(frames[3]),
+    "the SPDIF out select sits in a Channel-row grid in the Source column, so it has the Source select's size");
 }
 
 // ---- Filter page layout: only the Filter view drops the 640 px page width (body class "wide");

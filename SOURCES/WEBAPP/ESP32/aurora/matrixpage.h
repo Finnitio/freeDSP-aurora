@@ -67,7 +67,6 @@ select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they f
 #export{margin-left:auto}  /* Export/Import at the right end of the A-D row */
 .grp{border:1px solid #fff;padding:8px;margin:8px 0}  /* Presets, Input/Output channels, SPDIF out */
 .grp h2{margin-top:0}
-#spdif{flex:0 1 calc((100% - 235px)/2);min-width:118px}  /* ~ an Input channel's Source select (unwrapped row; 118 px at 400 px width) */
 </style>
 </head>
 <body onload="load()">
@@ -89,7 +88,7 @@ select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they f
 </div>
 <div class="grp">
 <h2>SPDIF out</h2>
-<div class="row"><select id="spdif" onchange="send('spdif',0,{sel:parseInt(this.value)})"></select></div>
+<div class="row crow"><span></span><select id="spdif" class="src" onchange="send('spdif',0,{sel:parseInt(this.value)})"></select></div>
 </div>
 <div class="row"><button class="mute" onclick="openWifi()">WiFi</button><button class="mute" onclick="openL()">Links</button><button class="mute" title="A/B test: compare Presets blind" onclick="abOpen()">Test</button></div>
 </div>
