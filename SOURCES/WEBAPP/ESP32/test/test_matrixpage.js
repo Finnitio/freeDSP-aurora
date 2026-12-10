@@ -123,6 +123,7 @@ async function main() {
   filterFileExportTests();
   filterLayoutTests();
   headerLayoutTests();
+  frameTests();
   await presetUsedTests();
   await presetNameTests();
   await presetTestTests();
@@ -796,6 +797,29 @@ function headerLayoutTests() {
   assert(size && Number(size[1]) > 14, "the Preset name is larger than the 14 px body text");
   assert(/#presetname\{[^}]*height:\d+px/.test(css), "the Preset name has a fixed height, empty or not");
   assert(/#export\{[^}]*margin-left:auto/.test(css), "Export/Import are pushed to the right of the A-D row");
+}
+
+// ---- Matrix page frames: Presets+Vol, Input channels, Output channels and SPDIF out each sit in
+// a frame (1 px white border, 8 px padding) with their heading inside; WiFi/Links/Test below them.
+// The SPDIF out select does not stretch over the whole row (it has the Source select's size).
+function frameTests() {
+  const main = header.match(/<div id="main">([\s\S]*?)\n<\/div>\n<div id="flt"/)[1];
+  const css = header.match(/<style>([\s\S]*?)<\/style>/)[1];
+  assert(/\.grp\{[^}]*border:1px solid #fff[;}]/.test(css), "a frame has a 1 px white border");
+  assert(/\.grp\{[^}]*padding:8px[;}]/.test(css), "a frame has 8 px padding");
+  // Each frame is one block: <div class="grp"> ... </div> on lines of its own.
+  const frames = [...main.matchAll(/<div class="grp">\n([\s\S]*?)\n<\/div>(?=\n)/g)].map((m) => m[1]);
+  assert.strictEqual(frames.length, 4, "four frames on the Matrix page");
+  assert(/id="presets"/.test(frames[0]) && /id="vol"/.test(frames[0]) && /id="pname"/.test(frames[0]),
+    "frame 1 holds the Preset name, A-D/Export/Import and Vol");
+  assert(/^<h2>Input channels<\/h2>\n<div id="buses">/.test(frames[1]), "frame 2: Input channels with its heading");
+  assert(/^<h2>Output channels<\/h2>\n<div id="outs">/.test(frames[2]), "frame 3: Output channels with its heading");
+  assert(/^<h2>SPDIF out<\/h2>\n[^\n]*id="spdif"/.test(frames[3]), "frame 4: SPDIF out with its heading");
+  assert(!frames.some((f) => /openWifi\(\)/.test(f)), "WiFi/Links/Test are in no frame");
+  assert(main.indexOf("openWifi()") > main.lastIndexOf('<div class="grp">'), "WiFi/Links/Test sit below the frames");
+  assert(/\.grp h2\{[^}]*margin-top:0/.test(css), "a heading starts at the top of its frame");
+  assert(/<div class="row crow"><span><\/span><select id="spdif" class="src"/.test(frames[3]),
+    "the SPDIF out select sits in a Channel-row grid in the Source column, so it has the Source select's size");
 }
 
 // ---- Filter page layout: only the Filter view drops the 640 px page width (body class "wide");
