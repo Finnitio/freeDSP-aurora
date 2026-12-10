@@ -325,3 +325,20 @@ def test_cli_takes_up_to_four_input_channels():
         matrixmock.parse_args(['--nbus', '5'])
     m = matrixmock.matrix_from_args(matrixmock.parse_args(['--nbus', '3']))
     assert [b.get('after') for b in m.state()['buses']] == [None, None, 0]
+
+
+def test_clear_resets_the_active_preset_only(url):
+    call(url, '/mvol', {'vol': -12})
+    call(url, '/preset', {'pre': 1})
+    call(url, '/matrix', {'ch': 'out', 'idx': 0, 'name': 'Sub', 'preset': 1})
+    call(url, '/preset', {'pre': 0})  # the demo Preset A: names, Links, Preset name
+    assert call(url, '/matrix/clear?preset=1', '')[0] == 409
+    assert call(url, '/matrix/clear', '')[0] == 400
+    status, body = call(url, '/matrix/clear?preset=0', '')
+    assert status == 200
+    s = json.loads(body)
+    assert s == matrixmock.Matrix().state() | {'preset': 0}
+    assert s['presetname'] == '' and s['links']['out']['links'] == [] and s['outs'][0]['name'] == 'Output 1'
+    assert json.loads(call(url, '/mvol')[1])['vol'] == -12
+    call(url, '/preset', {'pre': 1})
+    assert state(url)['outs'][0]['name'] == 'Sub'  # other Presets stay

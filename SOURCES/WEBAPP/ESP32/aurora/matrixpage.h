@@ -46,12 +46,12 @@ button:disabled{opacity:.4}
 .lgrid input{width:20px;height:20px;margin:0}
 .lgrid input:disabled{opacity:.3}
 .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-#wifi,#abt{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.6);overflow-y:auto;z-index:10}
-#wifi .box,#abt .box{box-sizing:border-box;max-width:400px;width:calc(100% - 16px);margin:40px auto;padding:8px 12px;background:#202020;border:1px solid #606060;border-radius:3px}
+#wifi,#abt,#clr{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.6);overflow-y:auto;z-index:10}
+#wifi .box,#abt .box,#clr .box{box-sizing:border-box;max-width:400px;width:calc(100% - 16px);margin:40px auto;padding:8px 12px;background:#202020;border:1px solid #606060;border-radius:3px}
 #wifi input{box-sizing:border-box;width:100%;height:30px;margin-bottom:6px}
 #wifi input[type=checkbox]{width:auto;height:auto;margin:0 6px 0 0;vertical-align:middle}
 #wifi .check{display:block;margin-bottom:6px}
-#wifi .row button,#abt .row button{flex:1 1 0;height:32px;border-top-width:1px}
+#wifi .row button,#abt .row button,#clr .row button{flex:1 1 0;height:32px;border-top-width:1px}
 #apwarn{color:#ff6060;font-weight:bold}
 #wmsg,#smsg,#tmsg{min-height:18px}
 #wstat{margin-bottom:6px;overflow-wrap:anywhere}
@@ -69,7 +69,9 @@ button:disabled{opacity:.4}
 select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they follow */
 #pname{margin:6px 0}
 #presetname{box-sizing:border-box;width:100%;height:36px;font-size:20px}  /* fixed height: an empty name moves nothing */
-#export{margin-left:auto}  /* Export/Import at the right end of the A-D row */
+#clear{margin-left:auto}  /* Clear, Export, Import at the right end of the A-D row */
+button.file{font:inherit;line-height:28px}  /* Clear looks like the Export/Import labels next to it */
+.danger{background-color:#802020}  /* Clear: the button and the dialog's confirming button */
 .grp{border:1px solid #fff;padding:8px;margin:8px 0}  /* Presets, Input/Output channels, SPDIF out */
 .grp h2{margin-top:0}
 /* Filter page: Gain, Polarity, Delay on the Slots' grid; the title is a name field that looks like h2 */
@@ -88,7 +90,7 @@ body.wide #top .slot{margin:0}
 <div id="main">
 <div class="grp">
 <div id="pname"></div>
-<div class="row"><div id="presets" class="row" style="margin:0"></div><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
+<div class="row"><div id="presets" class="row" style="margin:0"></div><button id="clear" class="file danger" onclick="clearOpen()">Clear</button><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
 <div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="vol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)" onwheel="wheelVol(event,this)"></span><span class="gv" id="volv"></span></div>
 </div>
 <div class="grp">
@@ -154,6 +156,11 @@ body.wide #top .slot{margin:0}
 <p>Reloading the page ends the test without switching back to the previous Preset.</p>
 </div>
 <div id="tres" style="display:none"></div></div></div>
+<div id="clr" style="display:none" onclick="if(event.target==this)clearClose()"><div class="box" role="dialog" aria-modal="true" aria-labelledby="clrh">
+<h2 id="clrh">Clear preset</h2>
+<p id="clrtext"></p>
+<div class="row"><button id="clrno" onclick="clearClose()">Cancel</button><button id="clryes" class="danger" onclick="clearPreset()">Clear</button></div>
+</div></div>
 <script>
 var st=null,seq=0,seen=0,late=false,view=null,cf=null,cseq=0,csig="",ct=0,activePreset=-1;
 var presetUsed=[];  // per Preset slot: has a Preset file (GET /preset "used")
@@ -257,6 +264,34 @@ function importPreset(text){
      seen=++seq;st=JSON.parse(t);activePreset=st.preset;draw();say("Preset imported");});},
     function(){say("Import failed: no answer from the DSP");})
    .catch(function(){say("Import failed: unreadable reply from the DSP");})
+   .then(function(){switching=false;});  // always: a failure above must not lock the page
+}
+// Clear resets the active Preset to the Baseline, only after the dialog has been confirmed with
+// its own Clear button: Cancel has the focus, so Enter cancels; Esc and a click beside the box cancel.
+function clearOpen(){
+  if(editsBlocked())return;
+  var p=activePreset,n=presetNames[p];
+  document.getElementById("clrtext").textContent="Reset Preset "+"ABCD"[p]+(n?" \u00b7 "+n:"")
+   +" to the Baseline? Its filters, gains, routing, Channel names, Links and Preset name are lost and the"
+   +" Output channels are muted. Other Presets and the master volume stay. This cannot be undone.";
+  document.getElementById("clr").style.display="";
+  document.getElementById("clrno").focus();
+}
+function clearClose(){document.getElementById("clr").style.display="none";document.getElementById("clear").focus();}
+// on the document: a click into the box leaves the focus on the body
+function clearKey(e){if(e.key=="Escape"&&document.getElementById("clr").style.display==""){e.preventDefault();clearClose();}}
+document.addEventListener("keydown",clearKey);
+function clearPreset(){
+  clearClose();
+  if(editsBlocked())return;
+  switching=true;  // edits wait for the reply like during an import
+  say("Clearing preset...");
+  return fetch("/matrix/clear?preset="+activePreset,{method:"POST"})
+   .then(function(r){return r.text().then(function(t){
+     if(!r.ok){say("Clear failed: "+t);if(r.status==409)return load();return;}
+     seen=++seq;st=JSON.parse(t);activePreset=st.preset;draw();say("Preset cleared");});},
+    function(){say("Clear failed: no answer from the DSP");})
+   .catch(function(){say("Clear failed: unreadable reply from the DSP");})
    .then(function(){switching=false;});  // always: a failure above must not lock the page
 }
 // Sends a patch, the reply is the new state or the reason it was refused.

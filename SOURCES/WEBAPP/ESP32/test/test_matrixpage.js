@@ -126,6 +126,7 @@ async function main() {
   await volumeWheelTests();
   await filterNameTests();
   headerLayoutTests();
+  await clearTests();
   frameTests();
   await presetUsedTests();
   await presetNameTests();
@@ -837,7 +838,59 @@ function headerLayoutTests() {
   const size = css.match(/#presetname\{[^}]*font-size:(\d+)px/);
   assert(size && Number(size[1]) > 14, "the Preset name is larger than the 14 px body text");
   assert(/#presetname\{[^}]*height:\d+px/.test(css), "the Preset name has a fixed height, empty or not");
-  assert(/#export\{[^}]*margin-left:auto/.test(css), "Export/Import are pushed to the right of the A-D row");
+  assert(/#clear\{[^}]*margin-left:auto/.test(css), "Clear/Export/Import are pushed to the right of the A-D row");
+  assert(/id="clear"[^>]*>Clear<\/button><a id="export"[^]*>Import</.test(abRow), "the order is Clear, Export, Import");
+  assert(/<button id="clear" class="file danger"/.test(abRow) && /\.danger\{background-color:#802020\}/.test(css), "Clear is red");
+}
+
+// ---- Clear: a dialog asks first; Cancel has the focus, Esc and a click beside the box cancel; only
+// its Clear button posts /matrix/clear for the active Preset. Not during a Preset test.
+async function clearTests() {
+  const els = {};
+  const getEl = context.document.getElementById;
+  context.document.getElementById = (id) => (els[id] = els[id] || { innerHTML: "", textContent: "", style: { display: "none" },
+    focus() { focused = id; } });
+  let focused = null;
+  const posts = [];
+  context.fetch = (url, o) => { posts.push([url, o && o.method]);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(Object.assign(sample(), { preset: 1 }))) }); };
+  context.draw = () => {};
+  context.activePreset = 1;
+  context.presetNames = ["", "Living room"];
+  context.switching = false;
+  context.ab = null;
+
+  context.clearOpen();
+  assert.strictEqual(els.clr.style.display, "", "the dialog opens");
+  assert.strictEqual(focused, "clrno", "Cancel has the focus");
+  assert(/^Reset Preset B \u00b7 Living room to the Baseline\?/.test(els.clrtext.textContent), els.clrtext.textContent);
+  assert(/cannot be undone/.test(els.clrtext.textContent));
+  let prevented = false;
+  context.clearKey({ key: "Enter", preventDefault() { prevented = true; } });
+  assert.strictEqual(els.clr.style.display, "", "Enter does nothing by itself (it presses the focused Cancel)");
+  context.clearKey({ key: "Escape", preventDefault() { prevented = true; } });
+  assert(prevented && els.clr.style.display == "none", "Esc closes the dialog");
+  assert.deepStrictEqual(posts, [], "nothing was cleared");
+
+  const dlg = header.match(/<div id="clr"[^>]*>/)[0];
+  assert(/onclick="if\(event.target==this\)clearClose\(\)"/.test(dlg), "a click beside the box cancels");
+  assert(/<button id="clrno" onclick="clearClose\(\)">Cancel<\/button><button id="clryes" class="danger" onclick="clearPreset\(\)">Clear<\/button>/.test(header));
+
+  context.clearOpen();
+  await context.clearPreset();
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(posts, [["/matrix/clear?preset=1", "POST"]]);
+  assert.strictEqual(els.clr.style.display, "none");
+  assert.strictEqual(els.msg.textContent, "Preset cleared");
+  assert.strictEqual(context.switching, false);
+
+  // during a Preset test the dialog does not open
+  context.ab = {};
+  context.clearOpen();
+  assert.strictEqual(els.clr.style.display, "none");
+  context.ab = null;
+  context.draw = realDraw;
+  context.document.getElementById = getEl;
 }
 
 // ---- Matrix page frames: Presets+Vol, Input channels, Output channels and SPDIF out each sit in

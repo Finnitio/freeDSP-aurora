@@ -2471,6 +2471,61 @@ static void undoRevertsAnImport()
   assert(m.dirty() && m.saveDue(2100) && !m.saveDue(2099));  // the earlier edit still waits for Autosave
 }
 
+// Clear: the active Preset back to the Baseline (names, Links, Preset name included) through the
+// shared ramp, Autosaved, undoable; the Add-on B config stays.
+static void clearResetsTheActivePresetToTheBaselineAndIsAutosaved()
+{
+  static const MatrixAddOn mux = { true, 0x40, 0x01, 0x02 };
+  OrderPort port;
+  MatrixModel m(port, 2, 8, 2);
+  m.setPreset(1);
+  m.setAddOn(mux);
+  const char* edits[] = {
+    "{\"ch\":\"out\",\"idx\":1,\"mute\":false,\"gain\":-6,\"name\":\"Sub\",\"route\":2}",
+    "{\"ch\":\"out\",\"idx\":1,\"slot\":{\"op\":\"add\",\"freq\":1000,\"gain\":6}}",
+    "{\"ch\":\"bus\",\"idx\":0,\"name\":\"Main L\",\"gain\":3}",
+    "{\"ch\":\"preset\",\"name\":\"Living room\"}",
+    "{\"link\":{\"side\":\"out\",\"op\":\"add\"}}",
+  };
+  for (const char* e : edits)
+    assert(patch(m, e, 100).empty());
+  m.markSaved();
+  const std::string edited = m.savePreset();
+  port.log.clear();
+
+  const MatrixEditResult r = m.clearPreset(1, 5000);
+  assert(r.ok() && r.reason.empty());
+  FakePort scratch;
+  MatrixModel baseline(scratch, 2, 8, 2);
+  baseline.setAddOn(mux);
+  assert(m.savePreset() == baseline.savePreset());
+  assert(m.preset() == 1 && m.addOn() == mux && m.presetName().empty());
+  // the audible Output ramps down, the difference is written, nothing ramps up (Baseline: muted)
+  char wait[16];
+  snprintf(wait, sizeof(wait), "w %d", MATRIX_RAMP_MS);
+  assert(!port.log.empty() && port.log[0] == "g out 1 0.0000" && port.log[1] == wait);
+  assert(m.dirty() && !m.saveDue(6999) && m.saveDue(7000));
+
+  m.undo();
+  assert(m.savePreset() == edited && !m.dirty());
+}
+
+static void clearForAnotherPresetOrDuringASwitchIsAConflict()
+{
+  OrderPort port;
+  MatrixModel m(port, 2, 8, 2);
+  m.setPreset(2);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"mute\":false}", 100).empty());
+  m.markSaved();
+  const std::string before = m.savePreset();
+  port.log.clear();
+  assert(m.clearPreset(1, 0).status == MATRIX_EDIT_CONFLICT);
+  assert(m.beginPresetSwitch());
+  assert(m.clearPreset(2, 0).status == MATRIX_EDIT_CONFLICT);
+  m.endPresetSwitch();
+  assert(port.log.empty() && m.savePreset() == before && !m.dirty());
+}
+
 // Ticket 04: the Add-on B config (SPDIF mux) is per Preset and diffed on a switch.
 
 static const MatrixAddOn kMuxSpdif1 = { true, 0x40, 0x01, 0x01 };
@@ -3114,6 +3169,8 @@ int main()
   rejectedImportKeepsTheUndoOfTheLastEdit();
   importDuringASwitchOrForAnotherPresetIsAConflict();
   undoRevertsAnImport();
+  clearResetsTheActivePresetToTheBaselineAndIsAutosaved();
+  clearForAnotherPresetOrDuringASwitchIsAConflict();
   presetSwitchWritesTheAddOnConfigOnlyWhenItDiffers();
   addOnEditIsWrittenAndAutosaved();
   exportAndImportCarryTheAddOnConfig();

@@ -53,6 +53,11 @@ MatrixEditResult matrixApply( JsonObject patch, std::string& state );
  *  place, outside the model lock, and is changed by the call. */
 MatrixEditResult matrixImport( char* json, int preset );
 
+/*! Clear: the active Preset, made against Preset `preset`, back to the Baseline inside the
+ *  shared ramp, then Autosave (MatrixModel::clearPreset). Accepted or conflict like
+ *  matrixApply(); on success state is the new state. Safe in a web handler. */
+MatrixEditResult matrixClear( int preset, std::string& state );
+
 /*! Filter file import (docs/filter-file.md) into Channel ch ("bus" or "out") idx, made against
  *  Preset `preset`: replaces its Filter row like one live edit (Links, Autosave, conflict).
  *  text (len bytes) is checked outside the model lock. errors receives the file's errors (up to

@@ -2011,6 +2011,22 @@ void setupWebserver (void)
         request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
       logHeap( "POST /matrix/import" );
     });
+    // Clear of the active Preset back to the Baseline (?preset=n: the Preset it was asked for).
+    server.on( "/matrix/clear", HTTP_POST, [](AsyncWebServerRequest *request )
+    {
+      if( !request->hasParam( "preset" ) )
+      {
+        request->send( 400, "text/plain", "missing preset" );
+        return;
+      }
+      std::string state;
+      const MatrixEditResult edit = matrixClear( request->getParam( "preset" )->value().toInt(), state );
+      if( edit.ok() )
+        request->send( 200, "application/json", state.c_str() );
+      else
+        request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
+      logHeap( "POST /matrix/clear" );
+    });
     // Filter file import into one Channel: ?ch=bus|out&idx=n&preset=n, the file text as the body.
     // The request handler answers the bodies that never reach the body handler: an empty one, and
     // one the web server parsed as form data. For "text/plain" its "key=value" check depends on the
