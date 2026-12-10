@@ -89,7 +89,7 @@ body.wide #top .slot{margin:0}
 <div class="grp">
 <div id="pname"></div>
 <div class="row"><div id="presets" class="row" style="margin:0"></div><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
-<div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="vol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)"></span><span class="gv" id="volv"></span></div>
+<div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="vol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)" onwheel="wheelVol(event,this)"></span><span class="gv" id="volv"></span></div>
 </div>
 <div class="grp">
 <h2>Input channels</h2>
@@ -139,7 +139,7 @@ body.wide #top .slot{margin:0}
 </div></div>
 <div id="abt" style="display:none"><div class="box">
 <h2>A/B test</h2>
-<div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="tvol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)"></span><span class="gv" id="tvolv"></span></div>
+<div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="tvol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)" onwheel="wheelVol(event,this)"></span><span class="gv" id="tvolv"></span></div>
 <div id="tmsg"></div>
 <div id="tset">
 <p>Tick 2 to 4 Presets. Each Round plays them behind the labels 1-4 in a new order; pick the one you like best.</p>
@@ -182,6 +182,20 @@ function sendVol(v){  // while dragging: at once, then at most every 100 ms with
     fetch("/mvol",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({vol:parseFloat(x)})});
     vt=setTimeout(go,100);};
   go();
+}
+// The mouse wheel over a Vol slider: one step (0.5 dB) per notch, up = louder; the page does not
+// scroll meanwhile. A notch comes as one event of 50 px or more, or in lines or pages; a touchpad
+// sends many small pixel deltas, summed to one step per 100 px. sendVol() paces the requests.
+var wsum=0;
+function wheelVol(e,el){
+  e.preventDefault();
+  var n=0;
+  if(e.deltaMode||Math.abs(e.deltaY)>=50){wsum=0;n=e.deltaY>0?1:e.deltaY<0?-1:0;}
+  else{wsum+=e.deltaY;n=Math.trunc(wsum/100);wsum-=n*100;}
+  if(!n)return;
+  var min=parseFloat(el.min),max=parseFloat(el.max),step=parseFloat(el.step);
+  var v=Math.min(max,Math.max(min,parseFloat(el.value)-n*step));
+  if(v!=parseFloat(el.value))sendVol(v);
 }
 // The A-D buttons: on(i) marks slot i, off(i) disables it, a click runs click+"(i)".
 function presetButtons(on,click,off){
