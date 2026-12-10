@@ -440,6 +440,13 @@ MatrixModel::MatrixModel( MatrixPort& port, int nbus, int nout, int nbiquad, int
   reset();
 }
 
+void MatrixModel::busLabel( int bus, char* buf, size_t size ) const
+{
+  const int f = followed( bus );
+  if( f < 0 ) snprintf( buf, size, "Input %d", bus + 1 );
+  else snprintf( buf, size, "Input %d.%d", f + 1, ( bus - nbusGain_ ) / nbusGain_ + 1 );
+}
+
 void MatrixModel::reset( void )
 {
   spdif_ = spdifPairCode( 0 );
@@ -449,7 +456,7 @@ void MatrixModel::reset( void )
   for( int b = 0; b < nbus_; b++ )
   {
     char buf[16];
-    snprintf( buf, sizeof( buf ), "Input %d", b + 1 );
+    busLabel( b, buf, sizeof( buf ) );
     bus_[b].name = buf;
     bus_[b].mute = false;
     bus_[b].gain = 0.0f;
@@ -1388,7 +1395,7 @@ std::string MatrixModel::stateJson( void ) const
   for( int r = 0; r < numRoutes(); r++ )
   {
     char label[12] = "Input 1+2";
-    if( routeBus( r ) >= 0 ) snprintf( label, sizeof( label ), "Input %d", routeBus( r ) + 1 );
+    if( routeBus( r ) >= 0 ) busLabel( routeBus( r ), label, sizeof( label ) );
     routeNames[r] = label;
     routes.add( routeNames[r].c_str() );
   }

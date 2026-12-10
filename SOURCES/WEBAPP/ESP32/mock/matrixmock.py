@@ -45,7 +45,7 @@ LINK_ASPECTS = {'bus': ('mute', 'filters', 'gain'), 'out': ('mute', 'filters', '
 PRESET_VERSION = 5  # kPresetVersion
 NUMPRESETS = 4
 TYPES = ['peq', 'hp', 'lp', 'lshelf', 'hshelf', 'phase']
-ROUTES = ['Input 1', 'Input 2', 'Input 1+2', 'Input 3', 'Input 4']  # the route mux of the matrix plugin
+ROUTES = ['Input 1', 'Input 2', 'Input 1+2']  # the route mux of the matrix plugin; then Input 3, 4
 MAX_ORDER = 8
 PORT_ANALOG, PORT_USB, PORT_EXP, PORT_SPDIF, PORT_OUT = 0, 1, 2, 4, 5
 
@@ -181,15 +181,23 @@ class Matrix:
         self.links = {'bus': [], 'out': []}
         ch = {'mute': False, 'gain': 0.0, 'gainBypass': False, 'polarity': False, 'delay': 0, 'delayBypass': False,
               'slots': []}
-        self.buses = [dict(copy.deepcopy(ch), name='Input %d' % (b + 1), sel=source_code(b) if b < self.nbusgain else 0)
+        self.buses = [dict(copy.deepcopy(ch), name=self.bus_label(b), sel=source_code(b) if b < self.nbusgain else 0)
                       for b in range(self.nbus)]
         self.outs = [dict(copy.deepcopy(ch), name='Output %d' % (o + 1), sel=0, mute=True) for o in range(self.nout)]
 
     # -- JSON as the firmware sends it
 
+    def bus_label(self, b):
+        """Like MatrixModel::busLabel(): Input 3/4 are shown as Input 1.1/2.1 (the k-th after Input 1/2)."""
+        if b < self.nbusgain or not self.nbusgain:
+            return 'Input %d' % (b + 1)
+        return 'Input %d.%d' % ((b - self.nbusgain) % self.nbusgain + 1, (b - self.nbusgain) // self.nbusgain + 1)
+
     def routes(self):
-        """The Outputs' route mux like the firmware's: Input 1, Input 2, Input 1+2, then Input 3, 4."""
-        return ROUTES[:self.nbus + 1 if self.nbus >= 2 else self.nbus]
+        """The Outputs' route mux like the firmware's: Input 1, Input 2, Input 1+2, then Input 3, 4
+        (labelled Input 1.1, 2.1)."""
+        n = self.nbus + 1 if self.nbus >= 2 else self.nbus
+        return [ROUTES[r] if r < 3 else self.bus_label(r - 1) for r in range(n)]
 
     def filter_only(self, is_bus, idx):
         return is_bus and idx >= self.nbusgain
