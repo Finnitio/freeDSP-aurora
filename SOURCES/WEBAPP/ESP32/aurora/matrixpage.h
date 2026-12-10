@@ -30,7 +30,6 @@ button.on{background-color:#802020}
 .file{display:inline-block;box-sizing:border-box;height:30px;line-height:28px;padding:0 10px;border:1px solid #808080;border-radius:2px;color:#fff;text-decoration:none;cursor:pointer}
 .slot{border:1px solid #606060;border-radius:3px;padding:2px 8px;margin:8px 0}
 .lbl{flex:0 0 40px}
-.after{flex:1 1 80px;min-width:0;color:#a0a0a0}  /* Input 3/4 in place of the Source */
 #plot{width:100%;height:200px;background:#101010;border:1px solid #606060}
 button.wide{width:100%;height:32px;border-top-width:1px}
 button:disabled{opacity:.4}
@@ -59,6 +58,10 @@ button:disabled{opacity:.4}
 .tr .tb{flex:1 1 40px;height:12px;background:#303030}
 .tr .tb i{display:block;height:100%;background:#60c060}
 .tr .tw{flex:0 0 56px}
+/* a Channel row: name, Source column (.src), Mute, Filter, gain, dB; equal columns in every row */
+.crow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 56px 56px 76px 20px}
+.crow>*{width:100%;min-width:0}
+select.src:disabled{color:#a0a0a0;opacity:1}  /* Input 1.1/2.1: the Input they follow */
 </style>
 </head>
 <body onload="load()">
@@ -269,11 +272,20 @@ function opts(list,sel,val,txt){
 // Input 3/4 are filter-only (ADR 0007): the firmware reports the Input they follow as "after"
 // and no Source, mute or gain.
 function filterOnly(c){return c.after!=null;}
+// The number a Channel is shown with: Output n, Input n; a filter-only Input channel is the k-th
+// after the Input it follows, so Input 3/4 are shown as Input 1.1/2.1 (GLOSSARY: Input channel).
+function chanNum(ch,i){
+  var c=st.buses[i];
+  if(ch=="out"||!filterOnly(c))return ""+(i+1);
+  return (c.after+1)+"."+st.buses.slice(0,i+1).filter(function(b){return b.after===c.after;}).length;
+}
+// The default name of a Channel, e.g. "Input 1.1", "Output 3"
+function defName(ch,i){return (ch=="out"?"Output ":"Input ")+chanNum(ch,i);}
 function row(ch,idx,c,sel){
   var only=filterOnly(c);
-  return "<div class='row'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"send('"+ch+"',"+idx+",{name:this.value})\">"
-   +(only?"<span class='after'>after Input "+(c.after+1)+"</span>":sel)
-   +(only?"":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
+  return "<div class='row crow'><input type='text' class='name' maxlength='16' value=\""+esc(c.name)+"\" oninput='this.value=fitName(this.value)' onchange=\"send('"+ch+"',"+idx+",{name:this.value})\">"
+   +(only?"<select class='src' disabled><option>Input "+(c.after+1)+"</option></select>":sel)
+   +(only?"<span class='ph'></span>":"<button class='mute"+(c.mute?" on":"")+"' onclick=\"send('"+ch+"',"+idx+",{mute:"+!c.mute+"})\">"+(c.mute?"Muted":"Mute")+"</button>")
    +"<button class='mute' onclick=\"openF('"+ch+"',"+idx+")\">Filter</button>"
    +(only?"":field("g"+ch+idx,ch,idx,-1,"gain",c.gain)+"<span>dB</span>")+"</div>";
 }
@@ -288,10 +300,10 @@ function draw(){
   drawPresetName();
   var b="",o="";
   st.buses.forEach(function(c,i){
-    b+=row("bus",i,c,"<select onchange=\"send('bus',"+i+",{source:parseInt(this.value)})\">"+opts(st.sources,c.source,function(s){return s.v;},function(s){return s.n;})+"</select>");
+    b+=row("bus",i,c,"<select class='src' onchange=\"send('bus',"+i+",{source:parseInt(this.value)})\">"+opts(st.sources,c.source,function(s){return s.v;},function(s){return s.n;})+"</select>");
   });
   st.outs.forEach(function(c,i){
-    o+=row("out",i,c,"<select onchange=\"send('out',"+i+",{route:parseInt(this.value)})\">"+opts(st.routes,c.route,function(s,j){return j;},function(s){return s;})+"</select>");
+    o+=row("out",i,c,"<select class='src' onchange=\"send('out',"+i+",{route:parseInt(this.value)})\">"+opts(st.routes,c.route,function(s,j){return j;},function(s){return s;})+"</select>");
   });
   // do not rebuild under an open select or a field being typed in
   if(busy("#buses,#outs")){late=true;syncFields();return;}
@@ -333,7 +345,7 @@ function linkCard(s,chans,l,i){
   });
   h+="</tr>";
   chans.forEach(function(c,ch){
-    h+="<tr><td>"+(ch+1)+" "+esc(c.name)+"</td>";
+    h+="<tr><td>"+chanNum(lnk,ch)+" "+esc(c.name)+"</td>";
     s.aspects.forEach(function(a){
       var v=l.cells[a][ch];
       h+="<td><input type='checkbox' data-a='"+a+"' data-ch='"+ch+"'"+(v===true?" checked":"")
@@ -439,7 +451,7 @@ function refreshLabels(c){
 }
 function drawF(){
   var c=chan();
-  document.getElementById("ftitle").textContent=c.name;
+  document.getElementById("ftitle").textContent=c.name||defName(view.ch,view.idx);
   document.getElementById("budget").textContent="Biquads: "+c.used+" of "+c.budget+" used, "+c.free+" free";
   document.getElementById("add").disabled=!st.choices.some(function(o){return o.c<=c.free;});  // nothing fits any more
   var sig=JSON.stringify({gain:c.gain,gainBypass:c.gainBypass,slots:c.slots});
