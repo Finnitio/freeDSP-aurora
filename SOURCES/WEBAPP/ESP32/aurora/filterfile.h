@@ -17,6 +17,8 @@
 #define FILTERFILE_STR( x ) FILTERFILE_STR_( x )
 /*! The one error of a file larger than FILTERFILE_MAX_BYTES. */
 #define FILTERFILE_TOO_LARGE "file larger than " FILTERFILE_STR( FILTERFILE_MAX_BYTES ) " bytes"
+/*! The one error of a body the web server parsed as form data (see web.cpp). */
+#define FILTERFILE_BAD_TYPE "send the file as application/octet-stream, not as text/plain or form data"
 #define FILTERFILE_MAX_ERRORS 20
 
 /*! In the order of MatrixModel's Slot types, so a Slot type converts by a cast (checked there). */

@@ -863,7 +863,7 @@ async function filterFileTests() {
   const res = (ok, status, text) => ({ ok, status, text: () => Promise.resolve(text), json: () => Promise.resolve(JSON.parse(text)) });
   context.fetch = (url, options) => {
     if (url.startsWith("/matrix/filterfile")) {
-      sent.push({ url, method: options.method, body: options.body });
+      sent.push({ url, method: options.method, type: options.headers["Content-Type"], body: options.body });
       return new Promise((r) => { held = r; });
     }
     if (options && options.method == "POST") {
@@ -882,7 +882,10 @@ async function filterFileTests() {
 
   // The file text goes to the open Channel of the active Preset; edits wait for the reply.
   context.importFilter(file);
-  assert.deepStrictEqual(sent, [{ url: "/matrix/filterfile?ch=out&idx=0&preset=2", method: "POST", body: file }]);
+  // Not text/plain: ESPAsyncWebServer @1dde9cf takes some text/plain bodies for form data and
+  // never passes them to the body handler (hardware-test/01: F02/F03/F05/F08 got no answer).
+  assert.deepStrictEqual(sent, [{ url: "/matrix/filterfile?ch=out&idx=0&preset=2", method: "POST",
+                                  type: "application/octet-stream", body: file }]);
   sent.length = 0;
   context.send("out", 0, { mute: true });
   assert.deepStrictEqual(sent, [], "no edit is sent while the filter file is applied");

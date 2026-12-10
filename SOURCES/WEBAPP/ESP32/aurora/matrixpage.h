@@ -366,6 +366,7 @@ function closeF(){view=null;late=false;document.body.className="";
   document.getElementById("main").style.display="";document.getElementById("flt").style.display="none";draw();}
 // Filter file import replaces the open Channel's Filter row. The firmware checks the file and
 // answers with the new state or every error with its line number; edits wait like during an import.
+// Sent as octet-stream: the web server takes some text/plain bodies for form data and drops them.
 function importFilterFile(el){
   var f=el.files&&el.files[0];el.value="";  // the same file can be chosen again
   if(f)f.text().then(importFilter,function(){say("Import failed: cannot read the file");});
@@ -375,7 +376,7 @@ function importFilter(text){
   if(editsBlocked()||!view)return;
   var v=view;switching=true;ferr([]);
   say("Importing filter file...");
-  fetch("/matrix/filterfile?ch="+v.ch+"&idx="+v.idx+"&preset="+activePreset,{method:"POST",headers:{"Content-Type":"text/plain"},body:text})
+  fetch("/matrix/filterfile?ch="+v.ch+"&idx="+v.idx+"&preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:text})
    .then(function(r){return r.text().then(function(t){var d=JSON.parse(t);
      if(!r.ok){if(view==v)ferr(d.errors);say("Filter file rejected");if(r.status==409)return load();return;}
      seen=++seq;st=d;activePreset=st.preset;draw();say("Filter file imported");});},

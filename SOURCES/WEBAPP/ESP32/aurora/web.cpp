@@ -1912,6 +1912,15 @@ static void postJson( AsyncWebServerRequest* request, uint8_t* data, size_t len,
     request->send( 200, "text/plain", "" );
 }
 
+/*! True if the web server parsed the request body as form data (it then never calls the body handler). */
+static bool hasFormParam( AsyncWebServerRequest* request )
+{
+  for( size_t i = 0; i < request->params(); i++ )
+    if( request->getParam( i )->isPost() )
+      return true;
+  return false;
+}
+
 /*! Answers POST /matrix/filterfile: 200 with the new matrix state, else {"errors":[...]} with
  *  400 (bad file or request), 409 (Preset conflict) or 503 (busy). */
 static void filterFileImport( AsyncWebServerRequest* request, const char* text, size_t len )
@@ -1997,11 +2006,17 @@ void setupWebserver (void)
         request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
     });
     // Filter file import into one Channel: ?ch=bus|out&idx=n&preset=n, the file text as the body.
-    // An empty body never reaches the body handler, so the request handler answers it.
+    // The request handler answers the bodies that never reach the body handler: an empty one, and
+    // one the web server parsed as form data. For "text/plain" its "key=value" check depends on the
+    // content (__is_param_char() evaluates its argument several times), so the page sends
+    // application/octet-stream.
     server.on( "/matrix/filterfile", HTTP_POST, [](AsyncWebServerRequest *request)
     {
       if( request->contentLength() == 0 )
         filterFileImport( request, "", 0 );
+      else if( hasFormParam( request ) )
+        request->send( 415, "application/json",
+                       filterFileErrorsJson( std::vector<std::string>( 1, FILTERFILE_BAD_TYPE ) ).c_str() );
     }, NULL, [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total )
     {
       char* body = (char*)request->_tempObject;  // freed by the request
