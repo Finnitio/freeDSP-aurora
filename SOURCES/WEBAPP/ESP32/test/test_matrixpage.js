@@ -133,7 +133,7 @@ async function main() {
   namingTests();
   filterOnlyInputTests();
   inputOneOneTests();
-  routeTests();
+  await routeTests();
   await linksPageTests();
   await inputLinksGridTests();
   console.log("matrix page tests passed");
@@ -157,23 +157,59 @@ function namingTests() {
   assert(!/\bBus/.test(visibleText(main[1])), "the matrix page markup shows no Bus");
 }
 
-// ---- Routes: an Output row offers the firmware's five routes in mux order.
-function routeTests() {
+// ---- Routes: an Output row offers the firmware's five routes in mux order, labelled by the
+// Input channels' names (escaped); the select and each option carry the full label as tooltip.
+async function routeTests() {
   context.document.getElementById = element;
   context.document.activeElement = null;
   context.draw = realDraw;
   context.view = null;
   context.st = sample();
-  context.st.routes = ["Input 1", "Input 2", "Input 1+2", "Input 1.1", "Input 2.1"];
+  context.st.routes = ["Main L", "Main R", "Main L + Main R", "Tops <L>", "Input 2.1"];
   context.st.outs[0].route = 3;
   context.draw();
   const out = element("outs").innerHTML;
-  const route = out.match(/<select class='src' onchange="send\('out',0,\{route:[^"]*\)">([\s\S]*?)<\/select>/);
+  const route = out.match(/<select class='src' title="([^"]*)" onchange="send\('out',0,\{route:[^"]*\)">([\s\S]*?)<\/select>/);
   assert(route, "Output 1 has a route select: " + out);
-  const options = [...route[1].matchAll(/<option value='(\d+)'( selected)?>([^<]*)<\/option>/g)];
-  assert.deepStrictEqual(options.map((m) => [m[1], m[3]]),
-    [["0", "Input 1"], ["1", "Input 2"], ["2", "Input 1+2"], ["3", "Input 1.1"], ["4", "Input 2.1"]]);
-  assert.deepStrictEqual(options.filter((m) => m[2]).map((m) => m[3]), ["Input 1.1"]);
+  assert.strictEqual(route[1], "Tops &lt;L>", "the select's tooltip is the chosen route");
+  const options = [...route[2].matchAll(/<option value='(\d+)'( selected)? title="([^"]*)">([^<]*)<\/option>/g)];
+  assert.deepStrictEqual(options.map((m) => [m[1], m[4]]),
+    [["0", "Main L"], ["1", "Main R"], ["2", "Main L + Main R"], ["3", "Tops &lt;L>"], ["4", "Input 2.1"]]);
+  assert(options.every((m) => m[3] == m[4]), "each option's tooltip is its label");
+  assert.deepStrictEqual(options.filter((m) => m[2]).map((m) => m[4]), ["Tops &lt;L>"]);
+
+  // a refused rename (duplicate name) puts the field back, even while it keeps the focus
+  assert(/onchange="rename\(this,'bus',0\)"/.test(element("buses").innerHTML), element("buses").innerHTML);
+  const field = { value: "Input 2", closest: () => true, tagName: "INPUT" };
+  context.document.activeElement = field;
+  const name0 = context.st.buses[0].name;
+  context.fetch = (url, options) => {
+    request = { url, options };
+    return Promise.resolve({ ok: false, status: 400,
+      text: () => Promise.resolve('the name "Input 2" is already taken by Input 2') });
+  };
+  await context.rename(field, "bus", 0);
+  assert.deepStrictEqual(JSON.parse(request.options.body), { ch: "bus", idx: 0, preset: context.activePreset, name: "Input 2" });
+  assert.strictEqual(field.value, name0, "the field shows the model's name again");
+  assert.strictEqual(element("msg").textContent, 'the name "Input 2" is already taken by Input 2');
+
+  // a rename committed with Enter keeps the focus in the Input list: the Output list is still rebuilt
+  element("buses").innerHTML = "old inputs";
+  context.document.activeElement = { tagName: "INPUT", closest: (sel) => sel == "#buses" };
+  context.st.routes[0] = "Main L";
+  context.draw();
+  assert.strictEqual(element("buses").innerHTML, "old inputs", "the list being typed in is not rebuilt");
+  assert(/>Main L<\/option>/.test(element("outs").innerHTML), "the route selects show the new name");
+
+  // a filter-only Input channel names the Input it follows by that one's name
+  context.document.activeElement = null;
+  context.st.buses[0].name = "Main L";
+  context.st.buses.push({ name: "", after: 0, used: 0, budget: 10, free: 10, slots: [] });
+  context.draw();
+  assert(/<select class='src' disabled><option>Main L<\/option><\/select>/.test(element("buses").innerHTML), element("buses").innerHTML);
+  context.st.buses[0].name = " ";
+  context.draw();
+  assert(/<select class='src' disabled><option>Input 1<\/option><\/select>/.test(element("buses").innerHTML), "a blank name shows the default");
   context.view = null;
 }
 

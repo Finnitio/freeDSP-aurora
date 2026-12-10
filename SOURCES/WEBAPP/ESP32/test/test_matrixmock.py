@@ -72,7 +72,7 @@ def test_state_has_what_the_page_reads(url):
 
 def test_names_say_input_and_output_channels(url):
     s = state(url)
-    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1+2', 'Input 1.1', 'Input 2.1']
+    assert s['routes'] == ['Input 1', 'Input 2', 'Input 1 + Input 2', 'Input 1.1', 'Input 2.1']
     assert [b['name'] for b in s['buses']][:2] == ['Input 1', 'Input 2']
     call(url, '/matrix', {'link': {'side': 'bus', 'op': 'add'}})
     status, body = call(url, '/matrix', {'link': {'side': 'bus', 'i': 0, 'aspect': 'delay', 'ch': 0, 'on': True}})
@@ -121,7 +121,27 @@ def test_outputs_route_from_input_3_and_4(url):
 
 
 def test_a_two_input_plugin_keeps_three_routes():
-    assert matrixmock.Matrix(nbus=2, nbusgain=2).state()['routes'] == ['Input 1', 'Input 2', 'Input 1+2']
+    assert matrixmock.Matrix(nbus=2, nbusgain=2).state()['routes'] == ['Input 1', 'Input 2', 'Input 1 + Input 2']
+
+
+def test_channel_names_are_unique_per_side_and_label_the_routes(url):
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 0, 'name': 'Main L', 'preset': 0})[0] == 200
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 1, 'name': ' MAIN L', 'preset': 0}) == \
+        (400, 'the name " MAIN L" is already taken by Input 1 (Main L)')
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 1, 'name': 'Input 1', 'preset': 0})[0] == 400
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 7, 'name': 'Main L', 'preset': 0})[0] == 200  # other side
+    assert call(url, '/matrix', {'ch': 'bus', 'idx': 1, 'name': 'Main R', 'preset': 0})[0] == 200
+    assert state(url)['routes'] == ['Main L', 'Main R', 'Main L + Main R', 'Input 1.1', 'Input 2.1']
+
+
+def test_import_refuses_duplicate_names_but_a_stored_preset_keeps_them(url):
+    doc = json.loads(call(url, '/preset.param')[1])
+    doc['buses'][0]['name'] = doc['buses'][1]['name'] = 'Sub'
+    status, reason = call(url, '/matrix/import?preset=0', json.dumps(doc))
+    assert status == 400 and reason.startswith('duplicate channel name in the preset: Input 1: ')
+    m = matrixmock.Matrix()
+    m.load_preset(doc)  # a stored Preset
+    assert m.state()['routes'][:3] == ['Sub (Input 1)', 'Sub (Input 2)', 'Sub (Input 1) + Sub (Input 2)']
 
 
 def test_patch_is_checked_like_the_firmware(url):
@@ -202,6 +222,12 @@ def test_links_travel_with_the_preset(url):
 def test_filter_file_round_trip_and_plot(url):
     with open(EXAMPLE, encoding='utf-8') as f:
         text = f.read()
+    # the file's name "Woofer L" is the demo's Output 1: the import is refused as a whole
+    before = state(url)['outs'][3]
+    status, body = call(url, '/matrix/filterfile?ch=out&idx=3&preset=0', text)
+    assert (status, json.loads(body)) == (400, {'errors': ['the name "Woofer L" is already taken by Output 1 (Woofer L)']})
+    assert state(url)['outs'][3] == before
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 0, 'name': 'Woofer L1', 'preset': 0})[0] == 200
     status, body = call(url, '/matrix/filterfile?ch=out&idx=3&preset=0', text)
     assert status == 200
     out = json.loads(body)['outs'][3]
