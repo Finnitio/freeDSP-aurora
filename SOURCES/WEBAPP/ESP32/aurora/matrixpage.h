@@ -748,7 +748,7 @@ function closeWifi(){wifiEl("wifi").style.display="none";clearTimeout(wtimer);wt
 function showWifiState(d){
   var ap=!d.apoff?"the access point stays available.":d.apup===false?"the access point is off while connected.":"the access point switches off shortly.";
   wifiEl("wstat").textContent=!d.ssid?"No WiFi network stored. The DSP is reachable on its access point."
-   :d.connected?"Connected to \""+d.ssid+"\", IP "+d.ip+". In that network the DSP is reachable at http://"+d.ip+"/; "+ap
+   :d.connected?"Connected to \""+d.ssid+"\", IP "+d.ip+(d.signal?". Signal: "+d.signal:"")+". In that network the DSP is reachable at http://"+d.ip+"/; "+ap
    :"Not connected to \""+d.ssid+"\". The DSP keeps trying; the access point stays available.";
   clearTimeout(wtimer);
   wtimer=wifiEl("wifi").style.display=="block"?setTimeout(refreshWifiState,3000):null;

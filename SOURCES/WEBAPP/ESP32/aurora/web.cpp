@@ -25,6 +25,7 @@
 #include "presetslots.h"
 #include "bodybuffer.h"
 #include "apconfig.h"
+#include "wifisignal.h"
 #include "matrix.h"
 #include "matrixpage.h"
 #include "filterfile.h"
@@ -912,7 +913,12 @@ void handleGetWifiConfigJson( AsyncWebServerRequest* request )
   const bool connected = WiFi.status() == WL_CONNECTED;
   jsonResponse["connected"] = connected;
   if( connected )
+  {
     jsonResponse["ip"] = WiFi.localIP().toString();
+    char signal[WIFI_SIGNAL_SIZE];
+    wifiSignalText( signal, sizeof( signal ), WiFi.RSSI() );
+    jsonResponse["signal"] = signal;  // non-const: ArduinoJson copies it
+  }
   // AP runs open because the stored password is invalid (until restart with a valid one)
   jsonResponse["apopenfallback"] = (bool)apOpenFallback;
   // "AP off while connected" and whether the AP is running now
