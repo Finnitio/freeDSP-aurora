@@ -950,8 +950,10 @@ class Handler(BaseHTTPRequestHandler):
                 w['connected'] = bool(w['ssid'])
                 if w['connected']:
                     w['ip'] = '192.168.1.42'
+                    w['signal'] = '-67 dBm (good)'
                 else:
                     w.pop('ip', None)
+                    w.pop('signal', None)
                 return self.send(200)
             if path == '/pwdap':
                 w['apname'], w['apchannel'] = doc.get('apname', w['apname']), doc.get('apchannel', w['apchannel'])

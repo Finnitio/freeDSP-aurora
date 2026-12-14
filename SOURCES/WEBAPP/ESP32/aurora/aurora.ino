@@ -32,6 +32,7 @@
 #include "staretry.h"
 #include "apswitch.h"
 #include "apconfig.h"
+#include "wifisignal.h"
 #include "i2cworker.h"
 #include "matrix.h"
 #include "mastervolume.h"
@@ -434,6 +435,10 @@ void myWiFiTask(void *pvParameters)
       Serial.println(F("Connected"));
       Serial.print(F("IP address: "));
       Serial.println(WiFi.localIP());
+      char signal[WIFI_SIGNAL_SIZE];
+      wifiSignalText(signal, sizeof(signal), WiFi.RSSI());
+      Serial.print(F("Signal: "));
+      Serial.println(signal[0] ? signal : "unknown");
       Serial.println(WiFi.getHostname());
       needUpdateUI = true;
     }

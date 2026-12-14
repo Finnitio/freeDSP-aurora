@@ -273,10 +273,14 @@ async function refreshesConnectionWhileOpen() {
   p.context.openWifi();
   await settle();
   p.elements.ssid.value = "home";
-  p.replies["/wificonfig"] = wificonfig({ ssid: "home", connected: true, ip: "10.0.0.7" });
+  p.replies["/wificonfig"] = wificonfig({ ssid: "home", connected: true, ip: "10.0.0.7", signal: "-67 dBm (good)" });
   assert(p.tick() > 0, "a refresh is pending while the dialog is open");
   await settle();
-  assert(/IP 10\.0\.0\.7/.test(p.elements.wstat.textContent), p.elements.wstat.textContent);
+  assert(/IP 10\.0\.0\.7\. Signal: -67 dBm \(good\)\. In that/.test(p.elements.wstat.textContent), p.elements.wstat.textContent);
+  p.replies["/wificonfig"] = wificonfig({ ssid: "home", connected: true, ip: "10.0.0.7", signal: "-75 dBm (weak)" });
+  p.tick();
+  await settle();
+  assert(/Signal: -75 dBm \(weak\)/.test(p.elements.wstat.textContent), "the signal strength stays fresh");
   assert.strictEqual(p.elements.ssid.value, "home", "the typed SSID is not overwritten");
   assert.strictEqual(p.elements.apname.value, "aurora");
 
