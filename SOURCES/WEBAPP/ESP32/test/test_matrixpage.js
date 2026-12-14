@@ -388,14 +388,21 @@ async function linksPageTests() {
   await flush();
   assert.deepStrictEqual(posts.pop().body.link, { side: "out", i: 0, op: "del" });
 
-  // + Add Link creates the next one; disabled at 4 Links
+  // + Add Link creates the next one; disabled at the side's limit from the firmware
   context.addLink();
   await flush();
   assert.deepStrictEqual(posts.pop().body, { link: { side: "out", op: "add" }, preset: 2 });
   assert.strictEqual(element("ladd").disabled, false);
-  context.st.links.out.links = [0, 1, 2, 3].map((i) => ({ name: "Output " + "ABCD"[i], cells: context.st.links.out.links[0].cells }));
+  const someCells = context.st.links.out.links[0].cells;
+  const outputLinks = (n) => [..."ABCDEFGH"].slice(0, n).map((c) => ({ name: "Output " + c, cells: someCells }));
+  context.st.links.out.max = 8;
+  context.st.links.out.links = outputLinks(7);
   context.draw();
-  assert.strictEqual(element("ladd").disabled, true, "+ Add Link is disabled at 4 Links");
+  assert.strictEqual(element("ladd").disabled, false);
+  context.st.links.out.links = outputLinks(8);
+  context.draw();
+  assert.strictEqual(element("ladd").disabled, true, "+ Add Link is disabled at 8 Output Links");
+  assert.strictEqual(buttons("lcards").filter((b) => b.text == "Delete").length, 8);
 
   // the side selector: Inputs shows the Input channels' Links with their own columns
   context.linkSide("bus");

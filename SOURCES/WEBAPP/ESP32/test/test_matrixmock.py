@@ -170,7 +170,7 @@ def link(url, **f):
 
 def test_demo_has_links_with_held_cells(url):
     links = state(url)['links']['out']
-    assert links['max'] == 4 and links['aspects'] == ['mute', 'filters', 'gain', 'delay', 'polarity']
+    assert links['max'] == 8 and state(url)['links']['bus']['max'] == 4 and links['aspects'] == ['mute', 'filters', 'gain', 'delay', 'polarity']
     assert [l['name'] for l in links['links']] == ['Woofers', 'Tweeters']
     tweeters = links['links'][1]['cells']
     assert tweeters['mute'][:5] == ['held by Woofers'] * 4 + [False]
@@ -188,8 +188,13 @@ def test_links_tick_copy_and_follow(url):
     call(url, '/matrix', {'ch': 'out', 'idx': 5, 'gain': -9, 'preset': 0})
     assert state(url)['outs'][4]['gain'] == -9
     assert link(url, side='out', i=2, aspect='mute', ch=0, on=True) == (400, 'Woofer L is in Woofers for mute')
-    assert link(url, side='out', op='add')[0] == 200
-    assert link(url, side='out', op='add') == (400, 'a side has at most 4 Links')
+    for _ in range(5):
+        assert link(url, side='out', op='add')[0] == 200
+    assert state(url)['links']['out']['links'][7]['name'] == 'Output F'  # two of the eight have other names
+    assert link(url, side='out', op='add') == (400, 'Outputs have at most 8 Links')
+    for _ in range(4 - len(state(url)['links']['bus']['links'])):
+        assert link(url, side='bus', op='add')[0] == 200
+    assert link(url, side='bus', op='add') == (400, 'Inputs have at most 4 Links')
     assert link(url, side='out', i=2, op='del')[0] == 200
     call(url, '/matrix', {'ch': 'out', 'idx': 5, 'gain': 1, 'preset': 0})
     assert state(url)['outs'][4]['gain'] == -9  # deleting keeps the values

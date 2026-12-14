@@ -40,7 +40,7 @@ Q = (0.1, 20.0)
 SLOT_GAIN = (-24.0, 24.0)
 SLOPE = (0.1, 1.0)
 MAX_DELAY = 1920
-MAX_LINKS = 4  # per side (MATRIX_MAX_LINKS)
+MAX_LINKS = {'bus': 4, 'out': 8}  # MATRIX_MAX_BUS_LINKS, MATRIX_MAX_OUT_LINKS
 LINK_ASPECTS = {'bus': ('mute', 'filters', 'gain'), 'out': ('mute', 'filters', 'gain', 'delay', 'polarity')}
 PRESET_VERSION = 5  # kPresetVersion
 NUMPRESETS = 4
@@ -335,7 +335,7 @@ class Matrix:
                         col.append(h == i if h in (None, i) else 'held by ' + self.links[side][h]['name'])
                 cells[a] = col
             out.append({'name': l['name'], 'cells': cells})
-        return {'max': MAX_LINKS, 'aspects': list(LINK_ASPECTS[side]), 'links': out}
+        return {'max': MAX_LINKS[side], 'aspects': list(LINK_ASPECTS[side]), 'links': out}
 
     def cell_exists(self, side, aspect, ch):
         """A Links cell: Input 3/4 have only Filters."""
@@ -563,10 +563,10 @@ class Matrix:
         if op == 'add':
             if len(p) != 2:
                 raise EditError('add takes only side and op')
-            if len(links) >= MAX_LINKS:
-                raise EditError('a side has at most %d Links' % MAX_LINKS)
+            if len(links) >= MAX_LINKS[side]:
+                raise EditError('%ss have at most %d Links' % (noun, MAX_LINKS[side]))
             taken = [l['name'] for l in links]
-            name = next((noun + ' ' + c for c in 'ABCD' if noun + ' ' + c not in taken), noun + ' ' + 'ABCD'[len(links)])
+            name = next(noun + ' ' + c for c in 'ABCDEFGH' if noun + ' ' + c not in taken)
             links.append({'name': name, 'members': {}})
             return
         i = p.get('i')
@@ -761,7 +761,9 @@ class Matrix:
                 for is_bus in (True, False):
                     self.number_duplicates(is_bus)
             for side in ('bus', 'out'):
-                for l in links.get(side, [])[:MAX_LINKS]:
+                if len(links.get(side, [])) > MAX_LINKS[side]:
+                    raise EditError('too many links')
+                for l in links.get(side, []):
                     if not isinstance(l, dict) or not isinstance(l.get('name'), str) or not l['name']:
                         raise EditError('bad links')
                     self.links[side].append({'name': l['name'], 'members': {
