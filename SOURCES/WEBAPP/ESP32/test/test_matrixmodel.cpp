@@ -1781,18 +1781,19 @@ static JsonObject linkOf(DynamicJsonDocument& st, const char* side, int i)
   return st["links"][side]["links"][i].as<JsonObject>();
 }
 
-static void addingLinksGivesTheNextFreeDefaultNameUpToFour()
+static void addingLinksGivesTheNextFreeDefaultNameUpToTheSidesLimit()
 {
   FakePort port;
   MatrixModel m(port, 2, 8, 4);
   DynamicJsonDocument st = stateOf(m);
   assert(st["links"]["out"]["links"].size() == 0);
-  assert(st["links"]["out"]["max"] == 4);
-  for (int i = 0; i < 4; i++)
+  assert(st["links"]["out"]["max"] == 8 && st["links"]["bus"]["max"] == 4);
+  for (int i = 0; i < 8; i++)
     assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
-  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}") == "a side has at most 4 Links");
+  assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}") == "Outputs have at most 8 Links");
   st = stateOf(m);
-  assert(st["links"]["out"]["links"].size() == 4);
+  assert(st["links"]["out"]["links"].size() == 8);
+  assert(std::string(linkOf(st, "out", 7)["name"].as<const char*>()) == "Output H");
   assert(std::string(linkOf(st, "out", 0)["name"].as<const char*>()) == "Output A");
   assert(std::string(linkOf(st, "out", 3)["name"].as<const char*>()) == "Output D");
   assert(st["links"]["bus"]["links"].size() == 0);
@@ -1801,7 +1802,7 @@ static void addingLinksGivesTheNextFreeDefaultNameUpToFour()
   assert(link(m, "{\"side\":\"out\",\"i\":1,\"op\":\"del\"}").empty());
   assert(link(m, "{\"side\":\"out\",\"op\":\"add\"}").empty());
   st = stateOf(m);
-  assert(std::string(linkOf(st, "out", 3)["name"].as<const char*>()) == "Output B");
+  assert(std::string(linkOf(st, "out", 7)["name"].as<const char*>()) == "Output B");
   assert(link(m, "{\"side\":\"bus\",\"op\":\"add\"}").empty());
   st = stateOf(m);
   assert(std::string(linkOf(st, "bus", 0)["name"].as<const char*>()) == "Input A");
@@ -2079,7 +2080,9 @@ static void badLinksInAPresetFileAreRejected()
     "{\"out\":[{\"name\":\"\",\"mute\":[]}]}",
     "{\"out\":[{\"mute\":[]}]}",
     "{\"out\":[{\"name\":\"A\",\"mute\":0}]}",
-    "{\"out\":[{\"name\":\"A\"},{\"name\":\"B\"},{\"name\":\"C\"},{\"name\":\"D\"},{\"name\":\"E\"}]}",
+    "{\"bus\":[{\"name\":\"A\"},{\"name\":\"B\"},{\"name\":\"C\"},{\"name\":\"D\"},{\"name\":\"E\"}]}",
+    "{\"out\":[{\"name\":\"A\"},{\"name\":\"B\"},{\"name\":\"C\"},{\"name\":\"D\"},{\"name\":\"E\"},{\"name\":\"F\"},"
+    "{\"name\":\"G\"},{\"name\":\"H\"},{\"name\":\"I\"}]}",
     "{\"out\":{}}",
     "[]",
   };
@@ -2684,6 +2687,97 @@ static void parsingAPresetFileLeavesTheModelAlone()
   assert(m.savePreset() != before);
 }
 
+// A JSON document that is too small drops values without an error: every Link cell and Slot
+// of a full model must be in the state reply.
+static void assertStateIsComplete(const MatrixModel& m, int slots)
+{
+  DynamicJsonDocument st(1024 * 1024);
+  assert(!deserializeJson(st, m.stateJson()));
+  for (const char* side : { "bus", "out" })
+  {
+    const size_t channels = strcmp(side, "bus") == 0 ? 4 : 8;
+    JsonObject s = st["links"][side];
+    assert(s["links"].size() == s["max"].as<size_t>());
+    for (JsonObject l : s["links"].as<JsonArray>())
+    {
+      assert(strlen(l["name"].as<const char*>()) == MATRIX_NAME_LEN);
+      assert(l["cells"].size() == s["aspects"].size());
+      for (JsonPair col : l["cells"].as<JsonObject>())
+      {
+        assert(col.value().size() == channels);
+        for (JsonVariant cell : col.value().as<JsonArray>())
+          assert(cell.is<bool>() || cell == "n/a" || strlen(cell.as<const char*>()) == strlen("held by ") + MATRIX_NAME_LEN);
+      }
+    }
+  }
+  assert(st["buses"].size() == 4 && st["outs"].size() == 8);
+  for (const char* key : { "buses", "outs" })
+    for (JsonObject c : st[key].as<JsonArray>())
+    {
+      assert((int)c["slots"].size() == slots && c["free"] == 0);
+      for (JsonObject s : c["slots"].as<JsonArray>())
+        assert(s.containsKey("type") && s.containsKey("avail"));
+    }
+}
+
+// Every Link a side can have, with the longest names; every cell is ticked in one Link and so
+// held in all others, the Output channels spread over the last four Links.
+static void addEveryLink(MatrixModel& m)
+{
+  char json[256];
+  for (const char* side : { "bus", "out" })
+    for (int i = 0; i < (strcmp(side, "bus") == 0 ? MATRIX_MAX_BUS_LINKS : MATRIX_MAX_OUT_LINKS); i++)
+    {
+      snprintf(json, sizeof(json), "{\"side\":\"%s\",\"op\":\"add\"}", side);
+      assert(link(m, json).empty());
+      snprintf(json, sizeof(json), "{\"side\":\"%s\",\"i\":%d,\"name\":\"Link 6789abcdef%d\"}", side, i, i);
+      assert(link(m, json).empty());
+    }
+  for (const char* aspect : { "mute", "filters", "gain", "delay", "polarity" })
+    for (int o = 0; o < 8; o++)
+    {
+      snprintf(json, sizeof(json), "{\"side\":\"out\",\"i\":%d,\"aspect\":\"%s\",\"ch\":%d,\"on\":true}", 4 + o / 2, aspect, o);
+      assert(link(m, json).empty());
+    }
+  for (const char* aspect : { "mute", "filters", "gain" })
+    for (int b = 0; b < (strcmp(aspect, "filters") == 0 ? 4 : 2); b++)
+    {
+      snprintf(json, sizeof(json), "{\"side\":\"bus\",\"i\":3,\"aspect\":\"%s\",\"ch\":%d,\"on\":true}", aspect, b);
+      assert(link(m, json).empty());
+    }
+}
+
+// HP and LP Slots have the most fields: design and order on top of the others.
+static void fullFilterRowsOfHighPassesAreStoredAndReportedCompletely()
+{
+  const int nbiquad = 30;
+  FakePort port, port2;
+  MatrixModel full(port, 4, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES, 2);
+  char json[256];
+  for (int c = 0; c < 12; c++)
+    for (int k = 0; k < nbiquad; k++)
+    {
+      snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"slot\":{\"op\":\"add\",\"type\":\"hp\",\"freq\":%d}}",
+               c < 4 ? "bus" : "out", c < 4 ? c : c - 4, 100 + k);
+      assert(patch(full, json).empty());
+    }
+  addEveryLink(full);
+  assertStateIsComplete(full, nbiquad);
+  MatrixModel m(port2, 4, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES, 2);
+  assert(m.importPreset(full.savePreset(), 0, 0).ok());
+  const std::string state = m.stateJson();
+  assert(state == full.stateJson());
+  DynamicJsonDocument st(1024 * 1024);
+  assert(!deserializeJson(st, state));
+  for (const char* key : { "buses", "outs" })
+    for (JsonObject c : st[key].as<JsonArray>())
+    {
+      assert((int)c["slots"].size() == nbiquad && c["free"] == 0);
+      for (JsonObject s : c["slots"].as<JsonArray>())
+        assert(s.size() == 9);
+    }
+}
+
 static void largestPresetLoadsAndABloatedFileIsRejected()
 {
   const int nbiquad = 30;  // MAX_MATRIX_BIQUAD
@@ -2707,26 +2801,14 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
       assert(patch(full, json).empty());
     }
   }
-  // four Links a side with the longest names; every Output channel is ticked in every column
-  for (const char* side : { "bus", "out" })
-    for (int i = 0; i < MATRIX_MAX_LINKS; i++)
-    {
-      snprintf(json, sizeof(json), "{\"side\":\"%s\",\"op\":\"add\"}", side);
-      assert(link(full, json).empty());
-      snprintf(json, sizeof(json), "{\"side\":\"%s\",\"i\":%d,\"name\":\"Link 6789abcdef%d\"}", side, i, i);
-      assert(link(full, json).empty());
-    }
-  for (const char* aspect : { "mute", "filters", "gain", "delay" })
-    for (int o = 0; o < 8; o++)
-    {
-      snprintf(json, sizeof(json), "{\"side\":\"out\",\"i\":%d,\"aspect\":\"%s\",\"ch\":%d,\"on\":true}", o / 2, aspect, o);
-      assert(link(full, json).empty());
-    }
+  addEveryLink(full);
+  assertStateIsComplete(full, nbiquad);
   const std::string file = full.savePreset();
   FakePort port2;
   MatrixModel m(port2, 4, 8, nbiquad, MATRIX_MAX_DELAY_SAMPLES, 2);
   assert(m.importPreset(file, 0, 0).ok());
   assert(m.savePreset() == file);
+  assert(m.stateJson() == full.stateJson());  // nothing was missing in the file
 
   // a hand-written file with the shortest keys and every Slot taken loads too
   std::string slots;
@@ -3108,7 +3190,7 @@ int main()
   editResultsDistinguishSuccessBadRequestAndConflict();
   editStatusesMapToDistinctHttpReplies();
   stateCarriesTheActivePreset();
-  addingLinksGivesTheNextFreeDefaultNameUpToFour();
+  addingLinksGivesTheNextFreeDefaultNameUpToTheSidesLimit();
   ticksShareAnAspectAndATickCopiesFromTheFirstMember();
   aChannelIsInAtMostOneLinkPerAspect();
   polarityLinksOutputChannelsOnly();
@@ -3214,6 +3296,7 @@ int main()
   importWithABadAddOnConfigIsRejectedWithoutChangingState();
   parsingAPresetFileLeavesTheModelAlone();
   largestPresetLoadsAndABloatedFileIsRejected();
+  fullFilterRowsOfHighPassesAreStoredAndReportedCompletely();
   printf("all tests passed\n");
   return 0;
 }

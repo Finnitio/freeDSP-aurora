@@ -67,7 +67,8 @@ struct MatrixCoef
 
 #define MATRIX_MAX_BUS 4
 #define MATRIX_MAX_OUT 8
-#define MATRIX_MAX_LINKS 4  // Links per side (Input A..D, Output A..D)
+#define MATRIX_MAX_BUS_LINKS 4  // Input A..D: four Input channels have no room for more useful Links
+#define MATRIX_MAX_OUT_LINKS 8  // Output A..H
 #define MATRIX_MAX_DELAY_SAMPLES 1920  // 40 ms at 48 kHz
 #define MATRIX_SAVE_DELAY_MS 2000
 #define MATRIX_RAMP_MS 20  // gain slew to settle before a route/Source switch or a biquad write
@@ -148,7 +149,8 @@ public:
    *  Add-on B config: {"ch":"addon","i2c":[addr, reg, data]} (bytes 0-255); written at once, no ramp.
    *  Preset name of the active Preset: {"ch":"preset","name":s} (at most MATRIX_NAME_LEN bytes,
    *  "" = none); no DSP write, Autosaved like any change, stateJson "presetname".
-   *  Links of a side ("bus" = Input channels, "out" = Output channels), at most MATRIX_MAX_LINKS each:
+   *  Links of a side ("bus" = Input channels, "out" = Output channels), at most
+   *  MATRIX_MAX_BUS_LINKS and MATRIX_MAX_OUT_LINKS:
    *  {"link":{"side":s,"op":"add"}} adds one with the next free default name (Input A.. / Output A..),
    *  {"link":{"side":s,"i":n,"op":"del"}} deletes one, {"link":{"side":s,"i":n,"name":t}} renames one,
    *  {"link":{"side":s,"i":n,"aspect":a,"ch":idx,"on":bool}} ticks or unticks a cell. A Channel is in
@@ -334,14 +336,18 @@ private:
     std::string name;
     std::vector<int> members[MATRIX_ASPECT_COUNT];
   };
-  typedef std::vector<Link> LinkList;  // one side's Links, at most MATRIX_MAX_LINKS
+  typedef std::vector<Link> LinkList;  // one side's Links, at most maxLinks()
 
   bool aspectOffered( MatrixChannelKind side, int aspect ) const;
   bool cellExists( MatrixChannelKind side, int aspect, int ch ) const;
   static int holder( const LinkList& links, int aspect, int ch );  // the Link holding the cell, or -1
   static void copyAspect( int aspect, const Channel& from, Channel& to );
   std::string readLinks( JsonArray arr, MatrixChannelKind side, LinkList& out ) const;
-  void putLinks( JsonObject side, MatrixChannelKind kind ) const;
+  static size_t maxLinks( MatrixChannelKind side ) { return side == MATRIX_BUS ? MATRIX_MAX_BUS_LINKS : MATRIX_MAX_OUT_LINKS; }
+  /*! held receives the "held by" texts the cells point to; it must outlive the JSON document. */
+  void putLinks( JsonObject side, MatrixChannelKind kind, std::vector<std::string>& held ) const;
+  size_t stateDocCapacity( void ) const;
+  size_t saveDocCapacity( void ) const;
 
   typedef MatrixCoef Coef;
 

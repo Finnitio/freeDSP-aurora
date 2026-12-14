@@ -937,14 +937,14 @@ std::string MatrixModel::applyLink( JsonObject patch, uint32_t nowMs )
   {
     if( l.size() != 2 )
       return "add takes only side and op";
-    if( next.size() >= MATRIX_MAX_LINKS )
+    if( next.size() >= maxLinks( side ) )
     {
-      char buf[32];
-      snprintf( buf, sizeof( buf ), "a side has at most %d Links", MATRIX_MAX_LINKS );
+      char buf[40];
+      snprintf( buf, sizeof( buf ), "%ss have at most %d Links", sideNoun( side ), (int)maxLinks( side ) );
       return buf;
     }
     Link fresh;
-    for( char c = 'A'; c < 'A' + MATRIX_MAX_LINKS && fresh.name.empty(); c++ )
+    for( char c = 'A'; c < 'A' + (int)maxLinks( side ) && fresh.name.empty(); c++ )
     {
       const std::string name = std::string( sideNoun( side ) ) + " " + c;
       bool taken = false;
@@ -953,8 +953,6 @@ std::string MatrixModel::applyLink( JsonObject patch, uint32_t nowMs )
       if( !taken )
         fresh.name = name;
     }
-    if( fresh.name.empty() )  // every default name was given to a renamed Link: count on
-      fresh.name = std::string( sideNoun( side ) ) + " " + (char)( 'A' + next.size() );
     saveUndo();
     links_[side].push_back( fresh );
     dirty_ = true;
@@ -1047,7 +1045,7 @@ std::string MatrixModel::applyLink( JsonObject patch, uint32_t nowMs )
 std::string MatrixModel::readLinks( JsonArray arr, MatrixChannelKind side, LinkList& out ) const
 {
   out.clear();
-  if( arr.size() > MATRIX_MAX_LINKS )
+  if( arr.size() > maxLinks( side ) )
     return "too many links";
   for( JsonVariant v : arr )
   {
@@ -1084,15 +1082,18 @@ std::string MatrixModel::readLinks( JsonArray arr, MatrixChannelKind side, LinkL
 }
 
 /*! A side's Links for the page: the offered aspects and per Link one cell per Channel and aspect. */
-void MatrixModel::putLinks( JsonObject o, MatrixChannelKind side ) const
+void MatrixModel::putLinks( JsonObject o, MatrixChannelKind side, std::vector<std::string>& held ) const
 {
-  o["max"] = MATRIX_MAX_LINKS;
+  o["max"] = (int)maxLinks( side );
   JsonArray aspects = o.createNestedArray( "aspects" );
   for( int a = 0; a < MATRIX_ASPECT_COUNT; a++ )
     if( aspectOffered( side, a ) )
       aspects.add( kLinkAspects[a].key );
   const LinkList& links = links_[side];
   const int count = channelCount( side );
+  held.clear();
+  for( const Link& l : links )
+    held.push_back( "held by " + l.name );
   JsonArray arr = o.createNestedArray( "links" );
   for( size_t i = 0; i < links.size(); i++ )
   {
@@ -1112,11 +1113,7 @@ void MatrixModel::putLinks( JsonObject o, MatrixChannelKind side ) const
         else if( h < 0 || h == (int)i )
           col.add( h == (int)i );
         else
-        {
-          char held[8 + MATRIX_NAME_LEN + 1];  // non-const: ArduinoJson copies it
-          snprintf( held, sizeof( held ), "held by %s", links[h].name.c_str() );
-          col.add( held );
-        }
+          col.add( held[h].c_str() );  // const char*: not copied into the document
       }
     }
   }
@@ -1529,9 +1526,22 @@ static std::string toString( const JsonDocument& doc )
   return s;
 }
 
+/*! Size of stateJson()'s document: what the model holds, because a document that is too small
+ *  drops values silently and one that is too large may not fit the heap in one block. It holds
+ *  no copied strings. */
+size_t MatrixModel::stateDocCapacity( void ) const
+{
+  // everything but Slots and Links: 458 values with 4 + 8 Channels
+  size_t size = JSON_ARRAY_SIZE( 640 ) + slotCount() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 9 ) );
+  for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
+    size += links_[side].size() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 2 ) + JSON_OBJECT_SIZE( MATRIX_ASPECT_COUNT )
+                                    + MATRIX_ASPECT_COUNT * JSON_ARRAY_SIZE( channelCount( side ) ) );
+  return size;
+}
+
 std::string MatrixModel::stateJson( void ) const
 {
-  DynamicJsonDocument doc( 32768 + 288 * slotCount() );  // 12 KB of it for the Links' cells
+  DynamicJsonDocument doc( stateDocCapacity() );
   doc["preset"] = preset_;
   doc["presetname"] = name_.c_str();
   doc["nbus"] = nbus_;
@@ -1590,8 +1600,9 @@ std::string MatrixModel::stateJson( void ) const
     routes.add( routeNames[r].c_str() );
   }
   JsonObject links = doc.createNestedObject( "links" );
-  putLinks( links.createNestedObject( "bus" ), MATRIX_BUS );
-  putLinks( links.createNestedObject( "out" ), MATRIX_OUT );
+  std::vector<std::string> held[MATRIX_CHANNEL_KINDS];
+  for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
+    putLinks( links.createNestedObject( channelKindName( side ) ), side, held[side] );
   doc["spdifout"] = (long)spdif_;
   JsonArray spdifOpts = doc.createNestedArray( "spdifopts" );
   std::string spdifNames[kNumSpdifSrcPairs + MATRIX_MAX_OUT / 2];
@@ -1611,9 +1622,20 @@ std::string MatrixModel::stateJson( void ) const
   return toString( doc );
 }
 
+/*! Size of savePreset()'s document, see stateDocCapacity(). */
+size_t MatrixModel::saveDocCapacity( void ) const
+{
+  // everything but Slots and Links: 112 values with 4 + 8 Channels, a name and an Add-on B config
+  size_t size = JSON_ARRAY_SIZE( 160 ) + slotCount() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 8 ) );
+  for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
+    size += links_[side].size() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 1 + MATRIX_ASPECT_COUNT ) )
+          + MATRIX_ASPECT_COUNT * JSON_ARRAY_SIZE( channelCount( side ) );  // a Channel is ticked once per aspect
+  return size;
+}
+
 std::string MatrixModel::savePreset( void ) const
 {
-  DynamicJsonDocument doc( 5120 + 256 * slotCount() );
+  DynamicJsonDocument doc( saveDocCapacity() );
   doc["v"] = kPresetVersion;
   if( !name_.empty() )
     doc["name"] = name_.c_str();
@@ -1829,7 +1851,8 @@ size_t MatrixModel::presetDocCapacity( void ) const
   const size_t slot = JSON_OBJECT_SIZE( 10 );
   const size_t channel = JSON_OBJECT_SIZE( 14 ) + JSON_ARRAY_SIZE( nbiquad_ ) + nbiquad_ * slot;
   const size_t link = JSON_OBJECT_SIZE( 1 + MATRIX_ASPECT_COUNT ) + MATRIX_ASPECT_COUNT * JSON_ARRAY_SIZE( MATRIX_MAX_OUT );
-  const size_t links = JSON_OBJECT_SIZE( 2 ) + 2 * ( JSON_ARRAY_SIZE( MATRIX_MAX_LINKS ) + MATRIX_MAX_LINKS * link );
+  const size_t links = JSON_OBJECT_SIZE( 2 ) + JSON_ARRAY_SIZE( MATRIX_MAX_BUS_LINKS ) + JSON_ARRAY_SIZE( MATRIX_MAX_OUT_LINKS )
+                     + ( MATRIX_MAX_BUS_LINKS + MATRIX_MAX_OUT_LINKS ) * link;
   return JSON_OBJECT_SIZE( 8 ) + links + JSON_ARRAY_SIZE( 3 ) + JSON_ARRAY_SIZE( nbus_ ) + JSON_ARRAY_SIZE( nout_ )
        + ( nbus_ + nout_ ) * channel;
 }
