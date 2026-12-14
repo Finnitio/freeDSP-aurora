@@ -134,11 +134,15 @@ def test_channel_names_are_unique_per_side_and_label_the_routes(url):
     assert state(url)['routes'] == ['Main L', 'Main R', 'Main L + Main R', 'Input 1.1', 'Input 2.1']
 
 
-def test_import_refuses_duplicate_names_but_a_stored_preset_keeps_them(url):
+def test_import_numbers_duplicate_names_but_a_stored_preset_keeps_them(url):
     doc = json.loads(call(url, '/preset.param')[1])
     doc['buses'][0]['name'] = doc['buses'][1]['name'] = 'Sub'
-    status, reason = call(url, '/matrix/import?preset=0', json.dumps(doc))
-    assert status == 400 and reason.startswith('duplicate channel name in the preset: Input 1: ')
+    for o, name in enumerate(['Output 3', 'Mid (2)', 'Output 3', 'Mid (2)', 'Mid']):
+        doc['outs'][o]['name'] = name
+    assert call(url, '/matrix/import?preset=0', json.dumps(doc))[0] == 200
+    s = state(url)
+    assert [c['name'] for c in s['buses']] == ['Sub (1)', 'Sub (2)', 'Input 1.1', 'Input 2.1']
+    assert [c['name'] for c in s['outs'][:5]] == ['Output 3 (2)', 'Mid (2)', 'Output 3', 'Mid (3)', 'Mid']
     m = matrixmock.Matrix()
     m.load_preset(doc)  # a stored Preset
     assert m.state()['routes'][:3] == ['Sub (Input 1)', 'Sub (Input 2)', 'Sub (Input 1) + Sub (Input 2)']
@@ -219,14 +223,34 @@ def test_links_travel_with_the_preset(url):
     assert call(url, '/matrix/import?preset=3', json.dumps(old)) == (400, 'preset version too old')
 
 
+def test_filter_file_import_numbers_a_taken_name(url):
+    """The rules of test_filterfileimport.cpp: takenNamesAreNumbered(), numberedNamesFitAndLabelsStay()."""
+    def imp(idx, name):
+        text = 'aurora-filter 1\nfs 48000\nname %s\n' % name
+        status, body = call(url, '/matrix/filterfile?ch=out&idx=%d&preset=0' % idx, text)
+        assert status == 200, body
+        return [c['name'] for c in json.loads(body)['outs']]
+    call(url, '/matrix/clear?preset=0', {})
+    assert imp(0, 'Woofer')[0] == imp(0, 'Woofer')[0] == 'Woofer'
+    names = imp(3, 'woofer')
+    assert (names[0], names[3]) == ('Woofer (1)', 'woofer (2)')
+    assert imp(4, 'Woofer')[4] == 'Woofer (3)'
+    assert imp(3, 'Woofer')[3] == 'woofer (2)'
+    assert call(url, '/matrix', {'ch': 'out', 'idx': 0, 'name': 'Mid', 'preset': 0})[0] == 200
+    assert imp(5, 'Woofer')[5] == 'Woofer (4)'
+    assert imp(6, 'Woofer (2)')[6] == 'Woofer (5)'
+    assert imp(7, 'Tweeter (2)')[7] == 'Tweeter (2)'
+    call(url, '/matrix/clear?preset=0', {})
+    for idx in range(3):
+        names = imp(idx, 'Subwoofer links')
+    assert names[:3] == ['Subwoofer li (1)', 'Subwoofer li (2)', 'Subwoofer li (3)']
+    names = imp(5, 'Output 8')
+    assert (names[5], names[7]) == ('Output 8 (2)', 'Output 8')
+
+
 def test_filter_file_round_trip_and_plot(url):
     with open(EXAMPLE, encoding='utf-8') as f:
         text = f.read()
-    # the file's name "Woofer L" is the demo's Output 1: the import is refused as a whole
-    before = state(url)['outs'][3]
-    status, body = call(url, '/matrix/filterfile?ch=out&idx=3&preset=0', text)
-    assert (status, json.loads(body)) == (400, {'errors': ['the name "Woofer L" is already taken by Output 1 (Woofer L)']})
-    assert state(url)['outs'][3] == before
     assert call(url, '/matrix', {'ch': 'out', 'idx': 0, 'name': 'Woofer L1', 'preset': 0})[0] == 200
     status, body = call(url, '/matrix/filterfile?ch=out&idx=3&preset=0', text)
     assert status == 200

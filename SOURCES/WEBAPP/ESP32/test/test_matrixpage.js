@@ -1295,6 +1295,23 @@ async function filterFileTests() {
   assert.strictEqual(sent.length, 1, "edits resume after the import");
   sent.length = 0;
 
+  // The firmware numbers a taken name and may rename the Channel that had it: both are named.
+  const was = sample();
+  const numbered = sample();
+  numbered.outs[0].name = "Woofer (2)";
+  numbered.buses[0].name = "Main (1)";
+  context.importFilter(file);
+  held(res(true, 200, JSON.stringify(numbered)));
+  await settle();
+  assert.strictEqual(els.msg.textContent, "Filter file imported as Woofer (2); Input 1 is now Main (1)");
+  sent.length = 0;
+  // A Preset import compares with the names in the file; one that is no strict JSON names nothing.
+  assert.strictEqual(context.renamedText(context.fileDoc(JSON.stringify(was))),
+    "; Input 1 is now Main (1); Output 1 is now Woofer (2)");
+  assert.strictEqual(context.renamedText(context.fileDoc("{// comment")), "");
+  context.st = imported;
+  context.draw();
+
   // A rejected file: every error is listed (escaped), the Channel stays as shown.
   context.importFilter("x");
   held(res(false, 400, JSON.stringify({ errors: ["line 3: an Input channel has no delay", 'line 5: unknown line "<b>"'] })));

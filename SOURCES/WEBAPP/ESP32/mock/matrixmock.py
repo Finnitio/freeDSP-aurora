@@ -159,6 +159,28 @@ def name_ok(s):
     return len(s.encode('utf-8')) <= NAME_LEN
 
 
+def name_number(name):
+    """nameNumber(): ('Woofer', 2) for 'Woofer (2)', (name, 0) without a number."""
+    s = name.strip(' ')
+    m = re.match(r'(.+) \(([1-9][0-9]{0,2})\)$', s, re.S)
+    return (m.group(1), int(m.group(2))) if m else (s, 0)
+
+
+def numbered_name(base, n):
+    """numberedName(): 'base (n)', the base cut at a whole character to fit NAME_LEN bytes."""
+    suffix = ' (%d)' % n
+    raw = base.encode('utf-8')
+    if len(raw) > NAME_LEN - len(suffix):
+        base = raw[:NAME_LEN - len(suffix)].decode('utf-8', 'ignore').rstrip(' ')
+    return base + suffix
+
+
+def family_number(name, base):
+    """familyNumber(): n if name is 'base (n)', also with the base cut to fit, else 0."""
+    n = name_number(name)[1]
+    return n if n and name_key(name) == name_key(numbered_name(base, n)) else 0
+
+
 class EditError(Exception):
     def __init__(self, reason, status=400):
         super().__init__(reason)
@@ -216,6 +238,49 @@ class Matrix:
             holder = other if name_key(shown) == name_key(other) else '%s (%s)' % (other, shown)
             return 'the name "%s" is already taken by %s' % (mine, holder)
         return ''
+
+    def next_numbered_name(self, is_bus, idx, base, first):
+        """MatrixModel::nextNumberedName()."""
+        lst = self.buses if is_bus else self.outs
+        taken = [family_number(c['name'], base) for j, c in enumerate(lst) if j != idx]
+        n = 1 if first and 1 not in taken else max([1] + taken) + 1
+        while self.name_clash(is_bus, lst, idx, numbered_name(base, n)):
+            n += 1
+        return numbered_name(base, n)
+
+    def number_duplicates(self, is_bus, last=None):
+        """MatrixModel::numberDuplicates()."""
+        lst = self.buses if is_bus else self.outs
+        order = [i for i in range(len(lst)) if i != last] + ([] if last is None else [last])
+        keys = [name_key(self.shown_name(is_bus, i, c)) for i, c in enumerate(lst)]
+        labels = [name_key(self.label(is_bus, i)) for i in range(len(lst))]
+        todo = []
+        for k, i in enumerate(order):
+            if keys[i] == labels[i] or (last is not None and keys[i] != keys[last]) \
+                    or not self.name_clash(is_bus, lst, i, lst[i]['name']):
+                continue
+            later = keys[i] in labels or any(keys[j] == keys[i] for j in order[:k])
+            base, number = name_number(lst[i]['name'])
+            if later or not number:
+                todo.append((i, base, not later))
+        for i, base, first in todo:
+            lst[i]['name'] = self.next_numbered_name(is_bus, i, base, first)
+
+    def import_name(self, is_bus, idx, name):
+        """MatrixModel::importName(): names a Channel after a Filter file, numbering a taken name."""
+        lst = self.buses if is_bus else self.outs
+        current = lst[idx]['name']
+        base, number = name_number(name)
+        taken = self.name_clash(is_bus, lst, idx, name)
+        family = any(family_number(c['name'], base) for j, c in enumerate(lst) if j != idx)
+        if not taken and (number or not family or name_key(name) == name_key(current)):
+            lst[idx]['name'] = name
+        elif not (family_number(current, base) and not self.name_clash(is_bus, lst, idx, current)):
+            lst[idx]['name'] = name
+            if taken:
+                self.number_duplicates(is_bus, idx)
+            else:
+                lst[idx]['name'] = self.next_numbered_name(is_bus, idx, base, False)
 
     def routes(self):
         """The Outputs' route mux like the firmware's: Input 1, Input 2, Input 1+2, then Input 3, 4,
@@ -642,8 +707,6 @@ class Matrix:
         patch = {'ch': ch, 'idx': idx, 'preset': preset}
         if not filter_only:
             patch.update(gain=row['gain'], gainBypass=False)
-        if row['name'] is not None:
-            patch['name'] = row['name']
         if ch == 'out':
             patch.update(polarity=row['polarity'] == 'inverted', delayUs=row['delay'] * 1e6 / FS, delayBypass=False)
         slots = []
@@ -661,12 +724,14 @@ class Matrix:
             slots.append(s)
         patch['slots'] = slots
         self.apply(patch)
+        if row['name'] is not None:
+            self.import_name(ch == 'bus', idx, row['name'])
 
     # -- Presets
 
     def load_preset(self, doc, imported=False):
         """Replaces the matrix by a Preset file (savePreset() format); lenient, raises EditError on a bad one.
-        imported: an Import, which refuses two Channels of one side under the same name."""
+        imported: an Import, which numbers Channels of one side under the same name."""
         if not isinstance(doc, dict) or not isinstance(doc.get('buses'), list) or not isinstance(doc.get('outs'), list):
             raise EditError('bad preset file')
         if doc.get('v') != PRESET_VERSION:
@@ -693,11 +758,8 @@ class Matrix:
                     patch.update(ch=kind, idx=i)
                     self.apply(patch, check_names=False)
             if imported:
-                for is_bus, lst in ((True, self.buses), (False, self.outs)):
-                    for i, c in enumerate(lst):
-                        clash = self.name_clash(is_bus, lst, i, c['name'])
-                        if clash:
-                            raise EditError('duplicate channel name in the preset: %s: %s' % (self.label(is_bus, i), clash))
+                for is_bus in (True, False):
+                    self.number_duplicates(is_bus)
             for side in ('bus', 'out'):
                 for l in links.get(side, [])[:MAX_LINKS]:
                     if not isinstance(l, dict) or not isinstance(l.get('name'), str) or not l['name']:

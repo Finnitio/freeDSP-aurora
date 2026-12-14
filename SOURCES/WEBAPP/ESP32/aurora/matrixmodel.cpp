@@ -492,6 +492,131 @@ std::string MatrixModel::nameClash( MatrixChannelKind kind, const Channel* list,
   return "";
 }
 
+// The number of a name like "Woofer (2)" and its base "Woofer"; 0 and the whole name (without
+// surrounding spaces) if it has none. At most 3 digits, no leading zero.
+static int nameNumber( const std::string& name, std::string& base )
+{
+  size_t b = 0, e = name.size();
+  while( b < e && name[b] == ' ' ) b++;
+  while( e > b && name[e - 1] == ' ' ) e--;
+  base = name.substr( b, e - b );
+  if( base.empty() || base[base.size() - 1] != ')' )
+    return 0;
+  const size_t close = base.size() - 1;
+  size_t digits = close;
+  while( digits > 0 && base[digits - 1] >= '0' && base[digits - 1] <= '9' ) digits--;
+  if( digits == close || close - digits > 3 || base[digits] == '0' || digits < 3 || base[digits - 1] != '(' || base[digits - 2] != ' ' )
+    return 0;
+  const int n = atoi( base.c_str() + digits );
+  base.resize( digits - 2 );
+  return n;
+}
+
+// "base (n)", the base cut at a whole UTF-8 character to fit MATRIX_NAME_LEN bytes.
+static std::string numberedName( std::string base, int n )
+{
+  char suffix[16];
+  snprintf( suffix, sizeof( suffix ), " (%d)", n );
+  const size_t room = MATRIX_NAME_LEN - strlen( suffix );
+  if( base.size() > room )
+  {
+    size_t cut = room;
+    while( cut > 0 && ( (unsigned char)base[cut] & 0xC0 ) == 0x80 ) cut--;
+    base.resize( cut );
+    while( !base.empty() && base[base.size() - 1] == ' ' ) base.resize( base.size() - 1 );
+  }
+  return base + suffix;
+}
+
+// n if name is "base (n)", also with the base cut to fit, else 0.
+static int familyNumber( const std::string& name, const std::string& base )
+{
+  std::string own;
+  const int n = nameNumber( name, own );
+  return n > 0 && nameKey( name ) == nameKey( numberedName( base, n ) ) ? n : 0;
+}
+
+std::string MatrixModel::nextNumberedName( MatrixChannelKind kind, int idx, const std::string& base, bool first ) const
+{
+  const Channel* list = channels( kind );
+  int top = 1;
+  bool oneTaken = false;
+  for( int j = 0; j < channelCount( kind ); j++ )
+  {
+    const int n = j == idx ? 0 : familyNumber( list[j].name, base );
+    if( n > top ) top = n;
+    if( n == 1 ) oneTaken = true;
+  }
+  int n = first && !oneTaken ? 1 : top + 1;
+  std::string name = numberedName( base, n );
+  while( !nameClash( kind, list, idx, name ).empty() )  // past the 3 digits nameNumber() reads
+    name = numberedName( base, ++n );
+  return name;
+}
+
+void MatrixModel::numberDuplicates( MatrixChannelKind kind, int last )
+{
+  Channel* list = channels( kind );
+  const int count = channelCount( kind );
+  int order[MATRIX_MAX_BUS > MATRIX_MAX_OUT ? MATRIX_MAX_BUS : MATRIX_MAX_OUT];
+  int n = 0;
+  for( int i = 0; i < count; i++ )
+    if( i != last ) order[n++] = i;
+  if( last >= 0 ) order[n++] = last;
+
+  // Decided on the names as imported, before the first one changes.
+  enum { KEEP, FIRST, NEXT } what[sizeof( order ) / sizeof( order[0] )];
+  for( int k = 0; k < count; k++ )
+  {
+    const int i = order[k];
+    const std::string key = nameKey( shownName( kind, i, list[i] ) );
+    what[k] = KEEP;
+    if( key == nameKey( label( kind, i ) ) || ( last >= 0 && key != nameKey( list[last].name ) )
+        || nameClash( kind, list, i, list[i].name ).empty() )
+      continue;
+    bool later = false;  // not the first holder of the name
+    for( int j = 0; j < count; j++ )
+      if( j != i && key == nameKey( label( kind, j ) ) ) later = true;
+    for( int m = 0; m < k; m++ )
+      if( key == nameKey( shownName( kind, order[m], list[order[m]] ) ) ) later = true;
+    std::string base;
+    const bool numbered = nameNumber( list[i].name, base ) > 0;
+    what[k] = later ? NEXT : numbered ? KEEP : FIRST;
+  }
+  for( int k = 0; k < count; k++ )
+  {
+    if( what[k] == KEEP )
+      continue;
+    std::string base;
+    nameNumber( list[order[k]].name, base );
+    list[order[k]].name = nextNumberedName( kind, order[k], base, what[k] == FIRST );
+  }
+}
+
+void MatrixModel::importName( MatrixChannelKind kind, int idx, const std::string& name )
+{
+  Channel* list = channels( kind );
+  const std::string current = list[idx].name;
+  std::string base;
+  const int number = nameNumber( name, base );
+  const bool taken = !nameClash( kind, list, idx, name ).empty();
+  bool family = false;  // another Channel is "base (n)"
+  for( int j = 0; j < channelCount( kind ); j++ )
+    if( j != idx && familyNumber( list[j].name, base ) ) family = true;
+  if( !taken && ( number > 0 || !family || nameKey( name ) == nameKey( current ) ) )
+  {
+    list[idx].name = name;
+    return;
+  }
+  if( familyNumber( current, base ) && nameClash( kind, list, idx, current ).empty() )
+    return;  // the same file again: the Channel keeps its number
+  list[idx].name = name;
+  if( taken )
+    numberDuplicates( kind, idx );
+  else
+    list[idx].name = nextNumberedName( kind, idx, base, false );
+}
+
 void MatrixModel::reset( void )
 {
   spdif_ = spdifPairCode( 0 );
@@ -734,7 +859,7 @@ bool MatrixModel::beginPresetSwitch( void )
   return true;
 }
 
-MatrixEditResult MatrixModel::apply( JsonObject patch, uint32_t nowMs )
+MatrixEditResult MatrixModel::apply( JsonObject patch, uint32_t nowMs, bool numberNames )
 {
   if( patch.containsKey( "preset" ) )
   {
@@ -744,7 +869,7 @@ MatrixEditResult MatrixModel::apply( JsonObject patch, uint32_t nowMs )
   }
   if( presetSwitching_ )
     return { MATRIX_EDIT_CONFLICT, "preset switch in progress" };
-  std::string reason = applyPatch( patch, nowMs );
+  std::string reason = applyPatch( patch, nowMs, numberNames );
   return { reason.empty() ? MATRIX_EDIT_OK : MATRIX_EDIT_BAD_REQUEST, reason };
 }
 
@@ -1022,7 +1147,7 @@ std::string MatrixModel::applyPresetName( JsonObject patch, uint32_t nowMs )
   return "";
 }
 
-std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
+std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs, bool numberNames )
 {
   if( patch.containsKey( "link" ) && !patch.containsKey( "ch" ) )  // a Channel patch never has one
     return applyLink( patch, nowMs );
@@ -1099,7 +1224,7 @@ std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
         return "name must be a string";
       if( strlen( s ) > MATRIX_NAME_LEN )
         return "name too long";
-      if( prev.name != s )  // unchanged: a stored duplicate stays until it is renamed
+      if( !numberNames && prev.name != s )  // unchanged: a stored duplicate stays until it is renamed
       {
         const std::string clash = nameClash( chKind, list, idx, s );
         if( !clash.empty() )
@@ -1207,6 +1332,13 @@ std::string MatrixModel::applyPatch( JsonObject patch, uint32_t nowMs )
   snapshot( before );
   saveUndo();
   list[idx] = next;
+  if( numberNames && patch.containsKey( "name" ) )
+  {
+    list[idx].name = prev.name;
+    importName( chKind, idx, next.name );
+    dirty_ = true;  // it may have renamed other Channels too
+    lastChange_ = nowMs;
+  }
 
   // Linked editing: each changed aspect goes to the other members of the column holding it.
   const bool changed[MATRIX_ASPECT_COUNT] = { muteChanged, slotChanged, gainChanged, delayChanged, polarityChanged };
@@ -1653,18 +1785,10 @@ MatrixEditResult MatrixModel::importPreset( const ParsedPreset& file, int preset
     return { MATRIX_EDIT_CONFLICT, "preset changed; refresh the matrix" };
   if( presetSwitching_ )
     return { MATRIX_EDIT_CONFLICT, "preset switch in progress" };
-  for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
-  {
-    const Channel* list = side == MATRIX_BUS ? file.bus : file.out;
-    for( int i = 0; i < channelCount( side ); i++ )
-    {
-      const std::string clash = nameClash( side, list, i, list[i].name );
-      if( !clash.empty() )
-        return { MATRIX_EDIT_BAD_REQUEST, "duplicate channel name in the preset: " + label( side, i ) + ": " + clash };
-    }
-  }
   saveUndo();
   applyParsed( file, NULL, true, &file.addOn );
+  for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
+    numberDuplicates( side, -1 );
   undo_.valid = true;  // applyParsed() dropped it; the snapshot from before the import still holds
   dirty_ = true;
   lastChange_ = nowMs;
