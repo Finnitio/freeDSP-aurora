@@ -38,7 +38,7 @@ MatrixEditResult applyFilterFile( MatrixModel& model, const char* ch, int idx, i
   patch["preset"] = preset;
   if( doc.capacity() == 0 || !filterFilePatch( row, limitsFor( model, kind, idx ), patch ) )
     return { MATRIX_EDIT_BAD_REQUEST, "out of memory" };
-  return model.apply( patch, nowMs );
+  return model.apply( patch, nowMs, true );  // a taken name is numbered
 }
 
 /*! The double of the shortest decimal that reads back as the float v: 0.7f gives 0.7. */

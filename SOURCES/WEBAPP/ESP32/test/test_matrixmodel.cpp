@@ -340,9 +340,14 @@ static void routesShowTheInputChannelNames()
     assert(std::string(st["routes"][r].as<const char*>()) == labels[r]);
 }
 
+static std::string nameOf(const MatrixModel& m, const char* side, int idx)
+{
+  return stateOf(m)[side][idx]["name"].as<const char*>();
+}
+
 // A stored Preset from before names were unique loads as it is; the routes tell its
-// duplicates apart, and only an actual rename is checked. An import is refused.
-static void storedDuplicateNamesLoadButAreNotImported()
+// duplicates apart, and only an actual rename is checked. An import numbers them.
+static void storedDuplicateNamesLoadAndAreNumberedOnImport()
 {
   FakePort port;
   MatrixModel m(port, 2, 8, 4);
@@ -368,11 +373,42 @@ static void storedDuplicateNamesLoadButAreNotImported()
 
   FakePort port3;
   MatrixModel target(port3, 2, 8, 4);
-  const std::string before = target.savePreset();
-  const MatrixEditResult r = target.importPreset(file, 0, 100);
-  assert(r.status == MATRIX_EDIT_BAD_REQUEST);
-  assert(r.reason == "duplicate channel name in the preset: Input 1: the name \"Sub\" is already taken by Input 2 (sub )");
-  assert(port3.w.empty() && target.savePreset() == before && !target.dirty());
+  assert(target.importPreset(file, 0, 100).ok());
+  assert(nameOf(target, "buses", 0) == "Sub (1)" && nameOf(target, "buses", 1) == "sub (2)");
+  target.undo();
+  assert(nameOf(target, "buses", 0) == "Input 1" && nameOf(target, "buses", 1) == "Input 2");
+}
+
+// Names of the Outputs after a Preset import of a file with the given Output names.
+static std::vector<std::string> importedNames(const std::vector<std::string>& names)
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 4);
+  DynamicJsonDocument doc(65536);
+  assert(!deserializeJson(doc, m.savePreset()));
+  for (size_t o = 0; o < names.size(); o++)
+    doc["outs"][o]["name"] = names[o];
+  std::string file;
+  serializeJson(doc, file);
+  assert(m.importPreset(file, 0, 100).ok());
+  std::vector<std::string> r;
+  for (size_t o = 0; o < names.size(); o++)
+    r.push_back(nameOf(m, "outs", o));
+  return r;
+}
+
+static void presetImportNumbersDuplicatesInChannelOrder()
+{
+  typedef std::vector<std::string> Names;
+  assert((importedNames({"Sub", "Mid", "sub", "Sub"}) == Names{"Sub (1)", "Mid", "sub (2)", "Sub (3)"}));
+  // numbers already there are not handed out again, names without a clash stay
+  assert((importedNames({"Sub", "Sub", "Sub (1)"}) == Names{"Sub (2)", "Sub (3)", "Sub (1)"}));
+  assert((importedNames({"Sub (2)", "Sub (2)"}) == Names{"Sub (2)", "Sub (3)"}));
+  assert((importedNames({"Sub (1)", "Sub"}) == Names{"Sub (1)", "Sub"}));
+  // another Channel's default label: numbered from (2), its owner keeps it
+  assert((importedNames({"Output 3", "Output 3", "Output 3"}) == Names{"Output 3 (2)", "Output 3 (3)", "Output 3"}));
+  assert((importedNames({"Output 3", "Output 2", "Mid"}) == Names{"Output 3 (2)", "Output 2", "Mid"}));
+  assert((importedNames({"Output 2", "", "Mid"}) == Names{"Output 2 (2)", "", "Mid"}));
 }
 
 // Preset name: a label of the active Preset, set by a patch; a normal Autosaved change.
@@ -3145,7 +3181,8 @@ int main()
   namesAreStoredWithoutDspWrites();
   channelNamesAreUniquePerSide();
   routesShowTheInputChannelNames();
-  storedDuplicateNamesLoadButAreNotImported();
+  storedDuplicateNamesLoadAndAreNumberedOnImport();
+  presetImportNumbersDuplicatesInChannelOrder();
   badPresetNamesAreRejected();
   presetNameTravelsWithThePresetFile();
   badPresetNameInAFileIsRejected();

@@ -81,6 +81,65 @@ static const char* const kPeq =
   "PEQ f=1000 gain=3 Q=1\n"
   "  1.021474096402299 -1.8796730201312601 0.8744185481232504 -1.8796730201312601 0.8958926445255495\n";
 
+static std::string nameOf(const MatrixModel& m, const char* side, int idx)
+{
+  return stateOf(m)[side][idx]["name"].as<const char*>();
+}
+
+static void importNamed(MatrixModel& m, int out, const std::string& name)
+{
+  const Import r = import(m, "out", out, std::string(kHead) + "name " + name + "\n" + kPeq);
+  for (size_t i = 0; i < r.errors.size(); i++) printf("%s\n", r.errors[i].c_str());
+  assert(r.status == MATRIX_EDIT_OK);
+}
+
+// A taken name is numbered, not refused: the first Channel becomes (1), further ones (n).
+static void takenNamesAreNumbered()
+{
+  CountingPort port;
+  MatrixModel m(port, 2, 8, 10, 1920);
+  importNamed(m, 0, "Woofer");
+  assert(nameOf(m, "outs", 0) == "Woofer");
+  importNamed(m, 0, "Woofer");  // the same Channel again
+  assert(nameOf(m, "outs", 0) == "Woofer");
+  importNamed(m, 3, "woofer");
+  assert(nameOf(m, "outs", 0) == "Woofer (1)" && nameOf(m, "outs", 3) == "woofer (2)");
+  m.undo();  // one step takes back both names
+  assert(nameOf(m, "outs", 0) == "Woofer" && nameOf(m, "outs", 3) == "Output 4");
+  importNamed(m, 3, "Woofer");
+  importNamed(m, 4, "Woofer");  // the plain name is free again, the family goes on
+  assert(nameOf(m, "outs", 4) == "Woofer (3)");
+  importNamed(m, 3, "Woofer");  // an updated file keeps the number
+  assert(nameOf(m, "outs", 3) == "Woofer (2)");
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"name\":\"Mid\"}").empty());
+  importNamed(m, 5, "Woofer");  // gaps are not filled
+  assert(nameOf(m, "outs", 5) == "Woofer (4)");
+  importNamed(m, 6, "Woofer (2)");  // the number is replaced, not appended to
+  assert(nameOf(m, "outs", 6) == "Woofer (5)" && nameOf(m, "outs", 3) == "Woofer (2)");
+  importNamed(m, 7, "Tweeter (2)");  // a free name stays as it is
+  assert(nameOf(m, "outs", 7) == "Tweeter (2)");
+  assert(!patch(m, "{\"ch\":\"out\",\"idx\":0,\"name\":\"Tweeter (2)\"}").empty());  // typed: still refused
+}
+
+static void numberedNamesFitAndLabelsStay()
+{
+  CountingPort port;
+  MatrixModel m(port, 2, 8, 10, 1920);
+  importNamed(m, 0, "Subwoofer links");
+  importNamed(m, 1, "Subwoofer links");
+  importNamed(m, 2, "Subwoofer links");  // a cut base still belongs to the family
+  assert(nameOf(m, "outs", 0) == "Subwoofer li (1)" && nameOf(m, "outs", 1) == "Subwoofer li (2)");
+  assert(nameOf(m, "outs", 2) == "Subwoofer li (3)");
+  importNamed(m, 3, "Tieftoner-L\xc3\xa4\xc3\xa4");  // the cut at 12 bytes would split the first umlaut
+  importNamed(m, 4, "Tieftoner-L\xc3\xa4\xc3\xa4");
+  assert(nameOf(m, "outs", 4) == "Tieftoner-L (2)");
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":6,\"name\":\"Mid\"}").empty());
+  importNamed(m, 5, "Output 8");  // Output 8 keeps its default label
+  assert(nameOf(m, "outs", 5) == "Output 8 (2)" && nameOf(m, "outs", 7) == "Output 8");
+  importNamed(m, 5, "Output 7");  // the label is reserved although Output 7 is "Mid"
+  assert(nameOf(m, "outs", 5) == "Output 7 (2)" && nameOf(m, "outs", 6) == "Mid");
+}
+
 static void theExampleReplacesAnOutputsFilterRow()
 {
   CountingPort port;
@@ -235,6 +294,8 @@ static void aFilterOnlyInputChannelTakesOnlySlots()
 
 int main()
 {
+  takenNamesAreNumbered();
+  numberedNamesFitAndLabelsStay();
   theExampleReplacesAnOutputsFilterRow();
   missingLinesAreNeutralAndTheNameIsKept();
   aRejectedFileChangesAndWritesNothing();

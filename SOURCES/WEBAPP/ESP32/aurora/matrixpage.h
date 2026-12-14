@@ -254,6 +254,16 @@ function importFile(el){
   var f=el.files&&el.files[0];el.value="";  // the same file can be chosen again
   if(f)f.text().then(importPreset,function(){say("Import failed: cannot read the file");});
 }
+// Import numbers a taken Channel name ("Woofer (2)") and may rename the Channel that had it: names
+// every Channel but skip ("out3") whose name differs from the one in was ({buses,outs}).
+function renamedText(was,skip){
+  var t="";
+  [["bus","buses"],["out","outs"]].forEach(function(s){st[s[1]].forEach(function(c,i){
+    var w=(was[s[1]]||[])[i];
+    if(w&&w.name!==c.name&&s[0]+i!=skip)t+="; "+defName(s[0],i)+" is now "+c.name;});});
+  return t;
+}
+function fileDoc(text){try{return JSON.parse(text);}catch(e){return {};}}  // the firmware reads more than strict JSON
 function importPreset(text){
   if(editsBlocked())return;
   switching=true;
@@ -261,7 +271,7 @@ function importPreset(text){
   fetch("/matrix/import?preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/json"},body:text})
    .then(function(r){return r.text().then(function(t){
      if(!r.ok){say("Import failed: "+t);if(r.status==409)return load();return;}
-     seen=++seq;st=JSON.parse(t);activePreset=st.preset;draw();say("Preset imported");});},
+     seen=++seq;st=JSON.parse(t);activePreset=st.preset;draw();say("Preset imported"+renamedText(fileDoc(text)));});},
     function(){say("Import failed: no answer from the DSP");})
    .catch(function(){say("Import failed: unreadable reply from the DSP");})
    .then(function(){switching=false;});  // always: a failure above must not lock the page
@@ -482,7 +492,9 @@ function importFilter(text){
   fetch("/matrix/filterfile?ch="+v.ch+"&idx="+v.idx+"&preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:text})
    .then(function(r){return r.text().then(function(t){var d=JSON.parse(t);
      if(!r.ok){if(view==v)ferr(d.errors);say("Filter file rejected");if(r.status==409)return load();return;}
-     seen=++seq;st=d;activePreset=st.preset;draw();say("Filter file imported");});},
+     var was=st,key=v.ch=="bus"?"buses":"outs",name=d[key][v.idx].name;
+     seen=++seq;st=d;activePreset=st.preset;draw();
+     say("Filter file imported"+(name!==was[key][v.idx].name?" as "+name:"")+renamedText(was,v.ch+v.idx));});},
     function(){say("Import failed: no answer from the DSP");})
    .catch(function(){say("Import failed: unreadable reply from the DSP");})
    .then(function(){switching=false;});  // always: a failure above must not lock the page

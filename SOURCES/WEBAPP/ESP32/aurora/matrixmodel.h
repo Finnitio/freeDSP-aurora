@@ -161,6 +161,7 @@ public:
    *  Slots sit on the Channel's biquads in the order added, each taking cost() of them: Butterworth
    *  order n = ceil(n/2), Linkwitz-Riley order n = n/2, everything else 1. An add or a type/order
    *  change that would exceed the budget is rejected.
+   *  numberNames (an import): a taken Channel name is numbered instead of refused, see importName().
    *  A filter-only Input channel (index >= nbusGain) takes name, slot and slots only; source,
    *  mute, gain and gainBypass are rejected. Its only Links cell is Filters (the others are "n/a").
    *  Having no gain block, a biquad rewrite on it ramps the audible Output channels routed from it.
@@ -169,7 +170,7 @@ public:
    *  An optional "preset" field names the Preset the patch was made against; if it is not
    *  the active one, or a Preset switch is in progress, the patch is a conflict.
    *  A rejected patch changes nothing. */
-  MatrixEditResult apply( JsonObject patch, uint32_t nowMs );
+  MatrixEditResult apply( JsonObject patch, uint32_t nowMs, bool numberNames = false );
 
   /*! Reject live edits between these calls. The firmware closes this gate
    *  before a Preset switch enters the worker queue, so an edit from the old
@@ -259,9 +260,9 @@ public:
    *  model changed at nowMs, so Autosave stores it. preset is the Preset the import was
    *  made against; another one, or a Preset switch in progress, is a conflict. A rejected
    *  import changes and writes nothing and keeps the undo record; undo() takes an
-   *  accepted one back (model only). The string form parses first. A file with two Channels
-   *  of one side under the same name (nameClash()) is a bad request; a stored Preset loads
-   *  with them (loadPreset(), switchPreset()). */
+   *  accepted one back (model only). The string form parses first. Channels of one side under
+   *  the same name (nameClash()) are numbered, see numberDuplicates(); a stored Preset loads
+   *  with them as they are (loadPreset(), switchPreset()). */
   MatrixEditResult importPreset( const ParsedPreset& file, int preset, uint32_t nowMs );
   MatrixEditResult importPreset( const std::string& json, int preset, uint32_t nowMs );
 
@@ -290,7 +291,7 @@ public:
 private:
   void reset( void );
   void saveUndo( void );
-  std::string applyPatch( JsonObject patch, uint32_t nowMs );
+  std::string applyPatch( JsonObject patch, uint32_t nowMs, bool numberNames );
   std::string applyLink( JsonObject patch, uint32_t nowMs );
   std::string applyPresetName( JsonObject patch, uint32_t nowMs );
 
@@ -401,6 +402,18 @@ private:
    *  the reason naming the Channel that holds it. Names are compared ignoring case and leading
    *  and trailing spaces; another Channel's label is always taken (an empty name falls back to it). */
   std::string nameClash( MatrixChannelKind kind, const Channel* list, int idx, const std::string& name ) const;
+  /*! Names Channel idx after an imported Filter file. A taken name is numbered: "Woofer" on
+   *  another Channel makes that one "Woofer (1)" and this one "Woofer (2)". With a "Woofer (n)"
+   *  on the side a further one gets the highest number + 1, except that a Channel already
+   *  numbered that way keeps its name. "Woofer (2)" counts as number 2 of "Woofer". */
+  void importName( MatrixChannelKind kind, int idx, const std::string& name );
+  /*! Numbers the Channels of a side that share a name, in Channel order: "Sub (1)", "Sub (2)".
+   *  A name that is another Channel's label starts at (2); the Channel with the label keeps it.
+   *  last >= 0: only the Channels named like Channel last, which is numbered after the others. */
+  void numberDuplicates( MatrixChannelKind kind, int last );
+  /*! The next free "base (n)" for Channel idx: 1 if first and free, else the highest number
+   *  of the other Channels + 1, at least 2. */
+  std::string nextNumberedName( MatrixChannelKind kind, int idx, const std::string& base, bool first ) const;
   /*! Inputs of the Outputs' route mux, in mux order: Input 1, Input 2, Input 1+2, then the
    *  Input channels after Input 2 (Input 3, Input 4). */
   int numRoutes( void ) const { return nbus_ >= 2 ? nbus_ + 1 : nbus_; }
