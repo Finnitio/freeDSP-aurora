@@ -46,15 +46,16 @@ button:disabled{opacity:.4}
 .lgrid input{width:20px;height:20px;margin:0}
 .lgrid input:disabled{opacity:.3}
 .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-#wifi,#abt,#clr{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.6);overflow-y:auto;z-index:10}
-#wifi .box,#abt .box,#clr .box{box-sizing:border-box;max-width:400px;width:calc(100% - 16px);margin:40px auto;padding:8px 12px;background:#202020;border:1px solid #606060;border-radius:3px}
+#wifi,#abt,#clr,#lost{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.6);overflow-y:auto;z-index:10}
+#wifi .box,#abt .box,#clr .box,#lost .box{box-sizing:border-box;max-width:400px;width:calc(100% - 16px);margin:40px auto;padding:8px 12px;background:#202020;border:1px solid #606060;border-radius:3px}
 #wifi input{box-sizing:border-box;width:100%;height:30px;margin-bottom:6px}
 #wifi input[type=checkbox]{width:auto;height:auto;margin:0 6px 0 0;vertical-align:middle}
 #wifi .check{display:block;margin-bottom:6px}
-#wifi .row button,#abt .row button,#clr .row button{flex:1 1 0;height:32px;border-top-width:1px}
+#wifi .row button,#abt .row button,#clr .row button,#lost .row button{flex:1 1 0;height:32px;border-top-width:1px}
 #apwarn{color:#ff6060;font-weight:bold}
 #wmsg,#smsg,#tmsg{min-height:18px}
 #wstat{margin-bottom:6px;overflow-wrap:anywhere}
+#lost{z-index:20}  /* above the A/B test and the other dialogs */
 #abt{background:#181818}  /* opaque: the active Preset letter must not show through */
 #trounds{width:76px;height:30px}
 .tr .tv{flex:0 0 64px;text-align:right}
@@ -90,7 +91,7 @@ body.wide #top .slot{margin:0}
 <div id="main">
 <div class="grp">
 <div id="pname"></div>
-<div class="row"><div id="presets" class="row" style="margin:0"></div><button id="clear" class="file danger" onclick="clearOpen()">Clear</button><a id="export" class="file" href="/preset.param" download>Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
+<div class="row"><div id="presets" class="row" style="margin:0"></div><button id="clear" class="file danger" onclick="clearOpen()">Clear</button><a id="export" class="file" href="/preset.param" download onclick="probe()">Export</a><label class="file">Import<input type="file" accept=".json,application/json" onchange="importFile(this)" hidden></label></div>
 <div class="row"><span class="lbl">Vol</span><span class="gain volw"><input type="range" id="vol" min="-80" max="20" step="0.5" value="-60" oninput="sendVol(this.value)" onwheel="wheelVol(event,this)"></span><span class="gv" id="volv"></span></div>
 </div>
 <div class="grp">
@@ -114,7 +115,7 @@ body.wide #top .slot{margin:0}
 <div id="budget"></div>
 <div id="slots"></div>
 <button id="add" class="wide" onclick="addSlot()">+ add</button>
-<div class="row"><a id="fexport" class="file" download>Export filter file</a><label class="file">Import filter file<input type="file" onchange="importFilterFile(this)" hidden></label></div>
+<div class="row"><a id="fexport" class="file" download onclick="probe()">Export filter file</a><label class="file">Import filter file<input type="file" onchange="importFilterFile(this)" hidden></label></div>
 <ul id="ferr"></ul>
 </div>
 <div id="lnk" style="display:none">
@@ -161,32 +162,72 @@ body.wide #top .slot{margin:0}
 <p id="clrtext"></p>
 <div class="row"><button id="clrno" onclick="clearClose()">Cancel</button><button id="clryes" class="danger" onclick="clearPreset()">Clear</button></div>
 </div></div>
+<div id="lost" style="display:none"><div class="box" role="alertdialog" aria-modal="true" aria-labelledby="losth" aria-describedby="losttext">
+<h2 id="losth">Connection lost</h2>
+<p id="losttext"></p>
+<div class="row"><button id="lostretry" onclick="lostRetry()">Retry</button><button onclick="lostClose()">Close</button></div>
+</div></div>
 <script>
 var st=null,seq=0,seen=0,late=false,view=null,cf=null,cseq=0,csig="",ct=0,activePreset=-1;
 var presetUsed=[];  // per Preset slot: has a Preset file (GET /preset "used")
 var presetNames=[];  // per Preset slot: its Preset name, "" = none (GET /preset "names")
 function say(t){document.getElementById("msg").textContent=document.getElementById("tmsg").textContent=t||"";}  // tmsg: the Preset test overlay
-function waitIdle(){return fetch("/idle").then(function(r){return r.text();}).then(function(t){
+// Every request outside the WiFi dialog goes through ask(): like fetch(), but without a whole answer
+// within ms it is rejected and the "Connection lost" dialog opens. An error status is an answer.
+var ASK_MS=5000,ASK_LONG_MS=20000;  // long: Preset switch, imports, Clear
+function ask(url,o,ms){
+  var c=new AbortController(),t=setTimeout(function(){c.abort();},ms||ASK_MS);
+  return fetch(url,Object.assign({signal:c.signal},o)).then(function(r){return r.text().then(function(b){
+    clearTimeout(t);
+    return {ok:r.ok,status:r.status,text:function(){return Promise.resolve(b);},json:function(){return new Promise(function(y){y(JSON.parse(b));});}};});})
+   .catch(function(e){clearTimeout(t);lostOpen();throw e;});
+}
+// While the dialog is open no edit is sent (editsBlocked()) and the controls show what the DSP last
+// confirmed. The lost change is not sent again: Retry only reloads the state.
+var lost=false;
+function lostOpen(){
+  if(lost)return;
+  lost=true;
+  document.getElementById("losttext").textContent="Connection to the DSP lost. Your last change may not have been applied.";
+  document.getElementById("lostretry").disabled=false;
+  document.getElementById("lost").style.display="";
+  document.getElementById("lostretry").focus();  // also takes the focus off a field, so draw() resets it
+  vp=null;if(vok!==null)showVol(vok);
+  draw();
+}
+function lostClose(){lost=false;document.getElementById("lost").style.display="none";}
+function lostRetry(){
+  var b=document.getElementById("lostretry"),t=document.getElementById("losttext");
+  b.disabled=true;t.textContent="Connecting...";
+  return waitIdle().then(load).then(function(ok){if(!ok)throw 0;lostClose();say("");})
+   .catch(function(){t.textContent="Still no answer from the DSP.";b.disabled=false;b.focus();});
+}
+// A file link is fetched by the browser itself: this notices that the DSP does not answer.
+function probe(){return ask("/idle").catch(function(){});}
+function waitIdle(){return ask("/idle").then(function(r){return r.text();}).then(function(t){
   if(t=="1")return;return new Promise(function(r){setTimeout(r,100);}).then(waitIdle);});}
-// Settles once the matrix and the master volume have been read (or failed to).
+// Settles once the matrix and the master volume have been read (true) or failed to (false).
 function load(){
   var n=++seq;
-  fetch("/preset").then(function(r){return r.json();}).then(function(p){presetUsed=p.used||[];presetNames=p.names||[];drawPresets(p.pre);});
+  ask("/preset").then(function(r){return r.json();}).then(function(p){presetUsed=p.used||[];presetNames=p.names||[];drawPresets(p.pre);}).catch(function(){});
   return Promise.all([
-   fetch("/matrix").then(function(r){return r.json();}).then(function(s){if(n<seen)return;seen=n;st=s;activePreset=s.preset;draw();})
-    .catch(function(){say("Cannot read the matrix");}),
-   fetch("/mvol").then(function(r){return r.json();}).then(function(v){if(!vt)showVol(v.vol);}).catch(function(){})]);  // not under a drag
+   ask("/matrix").then(function(r){return r.json();}).then(function(s){if(n>=seen){seen=n;st=s;activePreset=s.preset;draw();}return true;})
+    .catch(function(){say("Cannot read the matrix");return false;}),
+   ask("/mvol").then(function(r){return r.json();}).then(function(v){if(!vt){vok=v.vol;showVol(v.vol);}return true;})  // not under a drag
+    .catch(function(){return false;})]).then(function(r){return r[0]&&r[1];});
 }
 function showVol(v){
   document.getElementById("vol").value=document.getElementById("tvol").value=v;  // tvol: the Preset test overlay
   document.getElementById("volv").textContent=document.getElementById("tvolv").textContent=(v>0?"+":"")+parseFloat(v).toFixed(1)+" dB";  // a boost shows its sign
 }
 // The master volume is global, not part of a Preset: it is sent during a Preset switch too.
-var vt=0,vp=null;
+var vt=0,vp=null,vok=null;  // vok: the volume the DSP last confirmed
 function sendVol(v){  // while dragging: at once, then at most every 100 ms with the latest value
+  if(lost){if(vok!==null)showVol(vok);return;}
   showVol(v);vp=v;if(vt)return;
   var go=function(){var x=vp;vp=null;if(x===null){vt=0;return;}
-    fetch("/mvol",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({vol:parseFloat(x)})});
+    ask("/mvol",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({vol:parseFloat(x)})})
+     .then(function(r){if(r.ok)vok=parseFloat(x);},function(){});
     vt=setTimeout(go,100);};
   go();
 }
@@ -238,15 +279,15 @@ function drawPresets(cur){  // during a Preset test no slot is marked: the row i
 // From the click until the state has been reloaded no Preset edit is sent: edits made meanwhile
 // are dropped rather than sent to the new Preset. Settles once that is over (the Preset test chains on it).
 var switching=false;
-function editsBlocked(){return switching||ab;}  // ab: no edit during a Preset test
+function editsBlocked(){return switching||ab||lost;}  // ab: no edit during a Preset test
 function preset(p){
   if(switching)return Promise.resolve();
   switching=true;
   say("Switching preset...");
-  return fetch("/preset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pre:p})})
+  return ask("/preset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pre:p})},ASK_LONG_MS)
    .then(function(r){return r.text().then(function(t){if(!r.ok)throw new Error(t||"Preset switch failed");});})
-   .then(waitIdle).then(function(){say("");},function(e){say(e.message);})
-   .then(load).then(function(){switching=false;});
+   .then(waitIdle).then(function(){say("");},function(e){say(lost?"Preset switch: no answer from the DSP":e.message);})
+   .then(function(){if(!lost)return load();}).then(function(){switching=false;});  // lost: Retry reloads
 }
 // Import replaces the active Preset with a Preset file (the inverse of Export); the firmware
 // writes the difference and Autosave stores it. Edits wait for the reply like during a switch.
@@ -268,7 +309,7 @@ function importPreset(text){
   if(editsBlocked())return;
   switching=true;
   say("Importing preset...");
-  fetch("/matrix/import?preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/json"},body:text})
+  ask("/matrix/import?preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/json"},body:text},ASK_LONG_MS)
    .then(function(r){return r.text().then(function(t){
      if(!r.ok){say("Import failed: "+t);if(r.status==409)return load();return;}
      seen=++seq;st=JSON.parse(t);activePreset=st.preset;draw();say("Preset imported"+renamedText(fileDoc(text)));});},
@@ -289,14 +330,15 @@ function clearOpen(){
 }
 function clearClose(){document.getElementById("clr").style.display="none";document.getElementById("clear").focus();}
 // on the document: a click into the box leaves the focus on the body
-function clearKey(e){if(e.key=="Escape"&&document.getElementById("clr").style.display==""){e.preventDefault();clearClose();}}
+function clearKey(e){if(e.key=="Escape"&&lost){e.preventDefault();lostClose();return;}
+  if(e.key=="Escape"&&document.getElementById("clr").style.display==""){e.preventDefault();clearClose();}}
 document.addEventListener("keydown",clearKey);
 function clearPreset(){
   clearClose();
   if(editsBlocked())return;
   switching=true;  // edits wait for the reply like during an import
   say("Clearing preset...");
-  return fetch("/matrix/clear?preset="+activePreset,{method:"POST"})
+  return ask("/matrix/clear?preset="+activePreset,{method:"POST"},ASK_LONG_MS)
    .then(function(r){return r.text().then(function(t){
      if(!r.ok){say("Clear failed: "+t);if(r.status==409)return load();return;}
      seen=++seq;st=JSON.parse(t);activePreset=st.preset;draw();say("Preset cleared");});},
@@ -312,10 +354,10 @@ function send(ch,idx,f){
 function post(p){
   if(editsBlocked())return Promise.resolve();
   var n=++seq;  // replies older than one already shown are ignored
-  return fetch("/matrix",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)})
+  return ask("/matrix",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)})
    .then(function(r){return r.text().then(function(t){
      if(r.ok){if(n<seen)return;seen=n;st=JSON.parse(t);say("");}else{say(t);if(r.status==409)load();}
-     draw();});});
+     draw();});},function(){});  // no answer: lostOpen() has reset the controls
 }
 // ---- text fields: a value is sent on Commit (Enter, Tab or click outside), never while typing.
 // data-v is the value the field stands for; a Commit of that value sends nothing, Escape restores it.
@@ -489,7 +531,7 @@ function importFilter(text){
   if(editsBlocked()||!view)return;
   var v=view;switching=true;ferr([]);
   say("Importing filter file...");
-  fetch("/matrix/filterfile?ch="+v.ch+"&idx="+v.idx+"&preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:text})
+  ask("/matrix/filterfile?ch="+v.ch+"&idx="+v.idx+"&preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:text},ASK_LONG_MS)
    .then(function(r){return r.text().then(function(t){var d=JSON.parse(t);
      if(!r.ok){if(view==v)ferr(d.errors);say("Filter file rejected");if(r.status==409)return load();return;}
      var was=st,key=v.ch=="bus"?"buses":"outs",name=d[key][v.idx].name;
@@ -596,8 +638,8 @@ function drawF(){
 }
 function coeffs(){
   var n=++cseq;
-  fetch("/matrix/coeffs?ch="+view.ch+"&idx="+view.idx).then(function(r){return r.json();})
-   .then(function(c){if(n==cseq&&view){cf=c;plot();}});
+  ask("/matrix/coeffs?ch="+view.ch+"&idx="+view.idx).then(function(r){return r.json();})
+   .then(function(c){if(n==cseq&&view){cf=c;plot();}}).catch(function(){if(n==cseq)csig="";});  // the next draw reads them again
 }
 // Magnitude of the firmware's (8.24 quantized) biquads, H=(b0+b1z^-1+b2z^-2)/(1-a1z^-1-a2z^-2).
 function mag(f){
@@ -678,7 +720,8 @@ function abStart(){
   ab={pre:abSel.slice().sort(function(a,b){return a-b;}),n:n,votes:[],order:[],cur:-1,back:activePreset};
   abShow("trun");abEl("tround").textContent="Waiting for the DSP...";abEl("tlabels").innerHTML="";abEl("tvote").disabled=true;
   var t=ab;
-  t.sw=waitIdle().then(function(){t.back=activePreset;if(!t.end)abRound();});  // the DSP is idle, the active Preset settled
+  t.sw=waitIdle().then(function(){t.back=activePreset;if(!t.end)abRound();},
+   function(){if(!t.end){ab=null;abShow("tset");abTicks();}});  // the DSP is idle, the active Preset settled
   // An edit Autosave has not stored yet is not lost: POST /preset saves the old Preset first (ADR 0003).
 }
 function shuffle(a){  // Fisher-Yates

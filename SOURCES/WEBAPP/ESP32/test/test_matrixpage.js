@@ -29,6 +29,7 @@ const context = {
   },
   setTimeout,
   clearTimeout,
+  AbortController,
 };
 vm.createContext(context);
 vm.runInContext(script[1], context);
@@ -77,7 +78,7 @@ async function main() {
     "effective gain combines with the firmware-provided quantized Slot response");
 
   const scheduled = [];
-  context.setTimeout = (fn) => { scheduled.push(fn); return scheduled.length; };
+  context.setTimeout = (fn, ms) => ms >= context.ASK_MS ? 0 : scheduled.push(fn);  // without ask()'s time limit
   context.coeffs = () => {};
   context.st.gainmin = -80;
   context.st.gainmax = 12;
@@ -105,7 +106,7 @@ async function main() {
   let reply;
   context.fetch = (url) => {
     request = { url };
-    return Promise.resolve({ json: () => new Promise((res) => { reply = res; }) });
+    return Promise.resolve({ ok: true, status: 200, text: () => new Promise((res) => { reply = (o) => res(JSON.stringify(o)); }) });
   };
   context.openF("bus", 0);
   context.coeffs();
@@ -131,6 +132,7 @@ async function main() {
   await presetUsedTests();
   await presetNameTests();
   await presetTestTests();
+  await connectionLostTests();
   evaluationTests();
   namingTests();
   filterOnlyInputTests();
@@ -477,6 +479,120 @@ async function inputLinksGridTests() {
   context.closeL();
 }
 
+// ---- Connection lost: an action the DSP does not answer opens the dialog, the controls go back to
+// the last confirmed state, and only Retry asks the DSP again.
+async function connectionLostTests() {
+  for (const m of script[1].matchAll(/\bfetch\("([^"]*)"/g))
+    assert(["/wificonfig", "/wifi", "/pwdap", "/apoff"].includes(m[1]), m[1] + " is requested through ask()");
+  assert(/id="lost" style="display:none"/.test(header), "the dialog starts closed");
+  for (const id of ["export", "fexport"])
+    assert(new RegExp('id="' + id + '"[^>]*onclick="probe\\(\\)"').test(header), id + " notices a lost connection");
+
+  const sent = [];
+  let state = sample(), up = true, status = 200;
+  context.fetch = (url, options) => {
+    const post = options && options.method == "POST";
+    sent.push(url);
+    if (!up) return Promise.reject(new TypeError("Failed to fetch"));
+    const body = url == "/idle" ? "1" : url == "/mvol" ? '{"vol":-30}' : url == "/matrix" ? JSON.stringify(state)
+      : post ? "" : JSON.stringify({ pre: state.preset, used: [true, true, true, true] });
+    return Promise.resolve({ ok: status == 200, status, text: () => Promise.resolve(status == 200 ? body : "refused") });
+  };
+  const settle = async () => { for (let i = 0; i < 20; i++) await flush(); };
+  const open = () => element("lost").style.display == "";
+  const unanswered = async (what, f) => {
+    up = false;
+    f();
+    await settle();
+    assert(open(), what + " without an answer opens the dialog");
+    up = true;
+    context.lostClose();
+  };
+  element("lost").style.display = "none";
+  Object.assign(context, { draw: realDraw, plot() {}, view: null, lnk: null, ab: null, switching: false, vt: 0, setTimeout, clearTimeout });
+  context.document.activeElement = null;
+  await context.load();
+  await settle();
+  assert(!open());
+
+  // An error status is an answer.
+  status = 400;
+  await context.send("out", 0, { mute: true });
+  assert(!open() && element("msg").textContent == "refused");
+  status = 200;
+
+  // A lost edit: the field shows the confirmed value again, also while it has the focus.
+  const g = input("gout0");
+  focus(g);
+  type(g, "-3");
+  up = false;
+  key(g, "Enter");
+  await settle();
+  assert(open());
+  assert.strictEqual(element("losttext").textContent, "Connection to the DSP lost. Your last change may not have been applied.");
+  assert.strictEqual(context.document.activeElement.id, "lostretry", "Retry has the focus");
+  assert.strictEqual(input("gout0").value, "-6", "the unconfirmed value is not shown");
+  sent.length = 0;
+  await context.send("out", 0, { mute: true });
+  context.sendVol("-5");
+  assert.deepStrictEqual(sent, [], "nothing is sent while the dialog is open");
+  assert.strictEqual(element("vol").value, -30);
+
+  // Retry: fails and stays open, then reloads the state without sending the change again.
+  await context.lostRetry();
+  assert(open() && element("losttext").textContent == "Still no answer from the DSP.");
+  assert.strictEqual(element("lostretry").disabled, false);
+  up = true;
+  state.outs[0].gain = -9;
+  sent.length = 0;
+  await context.lostRetry();
+  await settle();
+  assert(!open(), "Retry closes the dialog once the state is read");
+  assert.deepStrictEqual(sent.sort(), ["/idle", "/matrix", "/mvol", "/preset"]);
+  assert.strictEqual(input("gout0").value, "-9", "the DSP's state is shown");
+  assert.strictEqual(element("msg").textContent, "");
+
+  // Close (or Esc): the next action without an answer opens it again; nothing stays locked.
+  up = false;
+  context.send("out", 0, { mute: true });
+  await settle();
+  context.clearKey({ key: "Escape", preventDefault() {} });
+  assert(!open(), "Esc closes the dialog");
+  await unanswered("an edit", () => context.send("out", 0, { mute: true }));
+  await unanswered("the volume", () => context.sendVol("-10"));
+  assert.strictEqual(element("vol").value, -30, "the slider goes back to the confirmed volume");
+  await unanswered("a Preset switch", () => context.preset(1));
+  await unanswered("a Preset import", () => context.importPreset("{}"));
+  await unanswered("Clear", () => context.clearPreset());
+  await unanswered("Export", () => context.probe());
+  context.openF("out", 0);
+  await unanswered("a Filter file import", () => context.importFilter("x"));
+  context.coeffs = realCoeffs;
+  context.csig = "shown";
+  await unanswered("opening a Filter row", () => context.coeffs());
+  assert.notStrictEqual(context.csig, "shown", "the plot is read again later");
+  context.coeffs = () => {};
+  context.closeF();
+  assert(!context.editsBlocked(), "the page is not locked");
+
+  // A Preset test that cannot start goes back to its setup instead of locking the page.
+  context.abSel = [0, 1];
+  await unanswered("the start of a Preset test", () => context.abStart());
+  assert.strictEqual(context.ab, null);
+  assert.strictEqual(element("tset").style.display, "");
+  context.abClose();
+
+  // No whole answer within the time limit counts as lost, also if it stops after the headers.
+  for (const silent of [(o) => new Promise((y, n) => o.signal.addEventListener("abort", () => n(new Error("aborted")))),
+                        (o) => Promise.resolve({ ok: true, status: 200, text: () => silent0(o) })]) {
+    context.fetch = (url, o) => silent(o);
+    await assert.rejects(context.ask("/idle", null, 10));
+    assert(open());
+    context.lostClose();
+  }
+}
+function silent0(o) { return new Promise((y, n) => o.signal.addEventListener("abort", () => n(new Error("aborted")))); }
+
 // ---- Commit: text fields send on Enter, Tab or click outside, never while typing.
 // A tiny stand-in for the browser: the inputs the page renders are parsed from its HTML and
 // their inline handlers run in the page's context, as a browser would run them.
@@ -487,7 +603,7 @@ function element(id) {
   if (els[id]) return els[id];
   let html = "";
   return (els[id] = {
-    id, textContent: "", style: {}, value: "",
+    id, textContent: "", style: {}, value: "", focus() { focus(this); },
     get innerHTML() { return html; },
     set innerHTML(h) {  // a rebuild replaces the inputs it held
       for (const m of html.matchAll(/<input\b([^>]*)>/g)) delete made[attrs(m[1]).id];
@@ -698,7 +814,7 @@ async function commitTests() {
 async function switchTests() {
   const sent = [];  // edits that reached the network
   let timers = [], held = null, state = sample(), vol = -60;
-  context.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  context.setTimeout = (fn, ms) => ms >= context.ASK_MS ? 0 : timers.push(fn);  // without ask()'s time limit
   context.clearTimeout = (id) => { if (id) timers[id - 1] = null; };
   const tick = () => { const t = timers; timers = []; t.forEach((fn) => fn && fn()); };
   const settle = async () => { for (let i = 0; i < 10; i++) await flush(); };
@@ -929,9 +1045,9 @@ async function volumeWheelTests() {
   const getEl = context.document.getElementById;
   context.document.getElementById = (id) => (shown[id] = shown[id] || { value: "", textContent: "" });
   const sent = [];
-  context.fetch = (url, o) => { sent.push(JSON.parse(o.body).vol); return Promise.resolve({ ok: true }); };
+  context.fetch = (url, o) => { sent.push(JSON.parse(o.body).vol); return Promise.resolve({ ok: true, text: () => Promise.resolve("") }); };
   const timers = [];
-  context.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  context.setTimeout = (fn, ms) => ms >= context.ASK_MS ? 0 : timers.push(fn);  // without ask()'s time limit
   const el = { min: "-80", max: "20", step: "0.5", value: "-30" };
   const wheel = (deltaY, deltaMode = 0) => {
     let prevented = false;
