@@ -1895,6 +1895,31 @@ static std::shared_ptr<DynamicJsonDocument> readJsonBody( AsyncWebServerRequest*
 }
 
 //==============================================================================
+/*! A 200 response that streams `text` from its one heap copy, in chunks of at most the TCP send
+ *  buffer. request->send( 200, type, text.c_str() ) holds three more copies while it sends (the
+ *  String argument, the response's own, a substring of it), and with full Channels the matrix
+ *  state is some 25 KB: the heap could not place the last copy, and core 1.0.6's String::move
+ *  then read from NULL (a reboot on the ninth full Channel). */
+static AsyncWebServerResponse* beginTextResponse( AsyncWebServerRequest* request, const char* type, std::string&& text )
+{
+  std::shared_ptr<std::string> body = std::make_shared<std::string>( std::move( text ) );
+  return request->beginResponse( type, body->size(), [body]( uint8_t* buf, size_t maxLen, size_t index ) -> size_t
+  {
+    if( index >= body->size() )
+      return 0;
+    const size_t n = std::min( maxLen, body->size() - index );
+    memcpy( buf, body->data() + index, n );
+    return n;
+  });
+}
+
+/*! Answers 200 with `text`, see beginTextResponse(). */
+static void sendText( AsyncWebServerRequest* request, const char* type, std::string&& text )
+{
+  request->send( beginTextResponse( request, type, std::move( text ) ) );
+}
+
+//==============================================================================
 /*! Reads the POST body and queues `apply` for the I2C worker. The request is
  *  answered right away; nothing here touches I2C.
  */
@@ -1948,7 +1973,7 @@ static void filterFileImport( AsyncWebServerRequest* request, const char* text, 
                                                         request->getParam( "preset" )->value().toInt(),
                                                         text, len, errors, state );
   if( edit.ok() )
-    request->send( 200, "application/json", state.c_str() );
+    sendText( request, "application/json", std::move( state ) );
   else
     request->send( matrixEditHttpStatus( edit.status ), "application/json", filterFileErrorsJson( errors ).c_str() );
   logHeap( "POST /matrix/filterfile" );
@@ -1974,7 +1999,7 @@ void setupWebserver (void)
         request->send( 400, "text/plain", "no such channel" );
         return;
       }
-      AsyncWebServerResponse* response = request->beginResponse( 200, "text/plain; charset=utf-8", text.c_str() );
+      AsyncWebServerResponse* response = beginTextResponse( request, "text/plain; charset=utf-8", std::move( text ) );
       response->addHeader( "Content-Disposition", "attachment; filename=\"filter-" + request->getParam( "ch" )->value()
                            + String( request->getParam( "idx" )->value().toInt() + 1 ) + ".txt\"" );
       request->send( response );
@@ -1987,7 +2012,7 @@ void setupWebserver (void)
       if( reply.empty() )
         request->send( 400, "text/plain", "no such channel" );
       else
-        request->send( 200, "application/json", reply.c_str() );
+        sendText( request, "application/json", std::move( reply ) );
     });
     // Import of a Preset file into the active Preset (?preset=n: the Preset it was made against).
     server.on( "/matrix/import", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total )
@@ -2012,7 +2037,7 @@ void setupWebserver (void)
       // in place: no copy of the up to 32 KB body (bodyChunk() NUL-terminated it)
       const MatrixEditResult edit = matrixImport( body, request->getParam( "preset" )->value().toInt() );
       if( edit.ok() )
-        request->send( 200, "application/json", matrixState().c_str() );
+        sendText( request, "application/json", matrixState() );
       else
         request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
       logHeap( "POST /matrix/import" );
@@ -2028,7 +2053,7 @@ void setupWebserver (void)
       std::string state;
       const MatrixEditResult edit = matrixClear( request->getParam( "preset" )->value().toInt(), state );
       if( edit.ok() )
-        request->send( 200, "application/json", state.c_str() );
+        sendText( request, "application/json", std::move( state ) );
       else
         request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
       logHeap( "POST /matrix/clear" );
@@ -2063,7 +2088,7 @@ void setupWebserver (void)
     });
     server.on( "/matrix", HTTP_GET, [](AsyncWebServerRequest *request )
     {
-      request->send( 200, "application/json", matrixState().c_str() );
+      sendText( request, "application/json", matrixState() );
       logHeap( "GET /matrix" );
     });
     server.on( "/matrix", HTTP_POST, [](AsyncWebServerRequest *request){}, NULL, [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total )
@@ -2074,7 +2099,7 @@ void setupWebserver (void)
       std::string state;
       const MatrixEditResult edit = matrixApply( doc->as<JsonObject>(), state );
       if( edit.ok() )
-        request->send( 200, "application/json", state.c_str() );
+        sendText( request, "application/json", std::move( state ) );
       else
         request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
     });
@@ -2136,7 +2161,7 @@ void setupWebserver (void)
     Serial.println( "/preset.param" );
     if( isMatrixPlugin() )  // Export: the live Preset, with changes Autosave has not stored yet
     {
-      AsyncWebServerResponse* response = request->beginResponse( 200, "application/json", matrixPresetJson().c_str() );
+      AsyncWebServerResponse* response = beginTextResponse( request, "application/json", matrixPresetJson() );
       response->addHeader( "Content-Disposition", "attachment; filename=\"preset-" + String( (char)( 'A' + currentPreset ) ) + ".json\"" );
       request->send( response );
       return;
