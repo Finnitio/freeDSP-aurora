@@ -39,6 +39,16 @@ static void tooLargeBodyIsRejected()
   assert(bodyChunk(buf, (const uint8_t*)"x", 1, 1, 2000, 1024) == BODY_REJECTED);
 }
 
+static void bodyWithoutMemoryIsNotCalledTooLarge()
+{
+  char* buf = NULL;
+  const size_t huge = (size_t)-1 / 2;  // within the limit, but no heap has it
+  assert(bodyChunk(buf, (const uint8_t*)"x", 1, 0, huge, huge) == BODY_NO_MEMORY);
+  assert(buf == NULL);
+  // later chunks are ignored; only the first one reports the missing memory
+  assert(bodyChunk(buf, (const uint8_t*)"x", 1, 1, huge, huge) == BODY_REJECTED);
+}
+
 static void chunkBeyondAnnouncedTotalDoesNotOverflow()
 {
   char* buf = NULL;
@@ -52,6 +62,7 @@ int main()
   singleChunkIsComplete();
   chunksAreJoinedInOrder();
   tooLargeBodyIsRejected();
+  bodyWithoutMemoryIsNotCalledTooLarge();
   chunkBeyondAnnouncedTotalDoesNotOverflow();
   printf("all tests passed\n");
   return 0;

@@ -5,7 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum BodyResult { BODY_MORE, BODY_COMPLETE, BODY_REJECTED };
+enum BodyResult
+{
+  BODY_MORE,
+  BODY_COMPLETE,
+  BODY_REJECTED,  // too large, or a chunk that does not fit the announced size
+  BODY_NO_MEMORY  // within the limit, but no heap block for it; only on the first chunk
+};
 
 //==============================================================================
 /*! Reassembles a request body that arrives in chunks.
@@ -23,7 +29,7 @@ inline BodyResult bodyChunk( char*& buf, const uint8_t* data, size_t len, size_t
       return BODY_REJECTED;
     buf = (char*)malloc( total + 1 );
     if( !buf )
-      return BODY_REJECTED;
+      return BODY_NO_MEMORY;
     buf[total] = 0;
   }
   if( !buf || index + len > total )

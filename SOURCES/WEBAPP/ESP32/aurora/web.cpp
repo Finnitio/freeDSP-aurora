@@ -24,6 +24,7 @@
 #include "i2cworker.h"
 #include "presetslots.h"
 #include "bodybuffer.h"
+#include "matrixlimits.h"
 #include "apconfig.h"
 #include "wifisignal.h"
 #include "matrix.h"
@@ -44,8 +45,6 @@ extern const char* apPasswordError;
 extern String sourceNames[kNumSourceNames];
 
 static const size_t BODY_MAX_SIZE = 4096;
-// A matrix Preset file with MAX_MATRIX_BIQUAD PEQs on all ten Channels is about 30 KB.
-static const size_t PRESET_FILE_MAX_SIZE = 32768;
 
 AsyncWebServer server( 80 );
 uint8_t currentFirUploadIdx = 0;
@@ -1860,6 +1859,14 @@ String handleGetAllNamesJson( void )
   return array;
 }
 
+static const char* const OUT_OF_MEMORY = "not enough memory";
+
+/*! Answers 503 for a request body or a text there was no memory for. */
+static void sendOutOfMemory( AsyncWebServerRequest* request )
+{
+  request->send( 503, "text/plain", OUT_OF_MEMORY );
+}
+
 //==============================================================================
 /*! Reassembles the chunked POST body and parses it. Returns the document once
  *  the body is complete and valid; otherwise NULL (more chunks to come, or the
@@ -1873,6 +1880,11 @@ static std::shared_ptr<DynamicJsonDocument> readJsonBody( AsyncWebServerRequest*
   BodyResult res = bodyChunk( body, data, len, index, total, BODY_MAX_SIZE );
   request->_tempObject = body;
 
+  if( res == BODY_NO_MEMORY )
+  {
+    sendOutOfMemory( request );
+    return NULL;
+  }
   if( res == BODY_REJECTED )
   {
     if( index == 0 || hadBody )  // answer once
@@ -1911,12 +1923,6 @@ static AsyncWebServerResponse* beginTextResponse( AsyncWebServerRequest* request
     memcpy( buf, body->data() + index, n );
     return n;
   });
-}
-
-/*! Answers 503 for a text there was no memory to build. */
-static void sendOutOfMemory( AsyncWebServerRequest* request )
-{
-  request->send( 503, "text/plain", "not enough memory" );
 }
 
 /*! Answers 200 with `text`, see beginTextResponse(); 503 if it is empty (out of memory). */
@@ -2028,8 +2034,13 @@ void setupWebserver (void)
     {
       char* body = (char*)request->_tempObject;  // freed by the request
       const bool hadBody = ( body != NULL );
-      BodyResult res = bodyChunk( body, data, len, index, total, PRESET_FILE_MAX_SIZE );
+      BodyResult res = bodyChunk( body, data, len, index, total, MATRIX_PRESET_MAX_BYTES );
       request->_tempObject = body;
+      if( res == BODY_NO_MEMORY )
+      {
+        sendOutOfMemory( request );
+        return;
+      }
       if( res == BODY_REJECTED )
       {
         if( index == 0 || hadBody )  // answer once
@@ -2043,7 +2054,7 @@ void setupWebserver (void)
         request->send( 400, "text/plain", "missing preset" );
         return;
       }
-      // in place: no copy of the up to 32 KB body (bodyChunk() NUL-terminated it)
+      // in place: no copy of the up to 48 KB body (bodyChunk() NUL-terminated it)
       const MatrixEditResult edit = matrixImport( body, request->getParam( "preset" )->value().toInt() );
       if( edit.ok() )
       {
@@ -2093,6 +2104,12 @@ void setupWebserver (void)
       const bool hadBody = ( body != NULL );
       BodyResult res = bodyChunk( body, data, len, index, total, FILTERFILE_MAX_BYTES );
       request->_tempObject = body;
+      if( res == BODY_NO_MEMORY )
+      {
+        request->send( 503, "application/json",
+                       filterFileErrorsJson( std::vector<std::string>( 1, OUT_OF_MEMORY ) ).c_str() );
+        return;
+      }
       if( res == BODY_REJECTED )
       {
         if( index == 0 || hadBody )  // answer once

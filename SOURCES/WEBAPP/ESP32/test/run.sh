@@ -5,10 +5,12 @@
 #
 # Run from anywhere: SOURCES/WEBAPP/ESP32/test/run.sh
 #
-# A C++ test lists the firmware sources it links and the libraries it uses in
-# its header, so a new test needs no change here:
+# A C++ test lists the firmware sources it links, the libraries it uses and the
+# macros all of them are compiled with in its header, so a new test needs no
+# change here:
 #   // Links: matrixmodel.cpp AudioFilterFactory.cpp   (from ../aurora)
 #   // Uses: ArduinoJson
+#   // Defines: ARDUINOJSON_EMBEDDED_MODE=1
 #
 # ArduinoJson (header-only) is taken from $ARDUINOJSON_DIR, else from
 # ~/Arduino/libraries/ArduinoJson or ~/Documents/Arduino/libraries/ArduinoJson.
@@ -82,6 +84,9 @@ cpp_test() {
         flags+=(-I "$inc") ;;
       *) echo "unknown library in Uses: $word"; return 1 ;;
     esac
+  done
+  for word in $(header_words "$test" Defines); do
+    flags+=("-D$word")
   done
   "$CXX" -std=gnu++11 -Wall "${flags[@]}" -o "$bin" "$test" "${sources[@]}" && "$bin"
 }

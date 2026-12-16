@@ -1,8 +1,11 @@
-// Host tests for the heap blocks the matrix model's JSON needs. On the board the largest free
-// block is some 64 KB, so no block may be larger than the text being built or parsed.
+// Host tests for the size of the largest Preset and the heap blocks the matrix model's JSON needs.
+// On the board the largest free block is some 64 KB, so no block may be larger than the text being
+// built or parsed. Measuring the blocks needs glibc; the size is checked everywhere.
+// Embedded mode: ArduinoJson as on the board, where a number has 7 digits (10 on a computer).
 // Run: SOURCES/WEBAPP/ESP32/test/run.sh (runs all host tests)
 // Links: matrixmodel.cpp AudioFilterFactory.cpp
 // Uses: ArduinoJson
+// Defines: ARDUINOJSON_EMBEDDED_MODE=1
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -10,20 +13,6 @@
 #include <new>
 #include <string>
 #include "../aurora/matrixmodel.h"
-
-#ifdef __GLIBC__
-
-// A malloc of its own (operator new uses it too): records the largest block asked for, and
-// refuses blocks above a limit like a fragmented heap.
-static size_t largest = 0;
-static size_t limit = (size_t)-1;
-
-extern "C" void* __libc_malloc(size_t size);
-extern "C" void* malloc(size_t size) __THROW
-{
-  if (size > largest) largest = size;
-  return size > limit ? NULL : __libc_malloc(size);
-}
 
 struct NullPort : MatrixPort
 {
@@ -47,22 +36,44 @@ static void edit(MatrixModel& m, const char* json)
 
 static const int kBiquads = 30;  // the matrix plugin
 
-// Every Channel full of HP Slots (the most fields) under the longest names, and every Link of
+// The longest texts ArduinoJson writes for numbers in the model's ranges, found by trying every
+// float in them: 7 digits and a point, for a gain also a sign and an exponent.
+#define LONGEST_GAIN "-1.234567e-38"
+#define LONGEST_SLOT "\"freq\":1000.123,\"q\":0.123456,\"gain\":" LONGEST_GAIN ",\"slope\":0.123456"
+
+// A name of 16 bytes that all take two in JSON, different for each n; as it stands in a JSON text.
+static std::string longestName(int n)
+{
+  std::string s;
+  for (int bit = 0; bit < MATRIX_NAME_LEN; bit++)
+    s += n >> bit & 1 ? "\\\\" : "\\\"";
+  return s;
+}
+
+// The largest Preset the model can write: every Channel full of HP Slots (the most fields), every
+// name and number with the longest text, every switch false (longer than true), and every Link of
 // both sides, each aspect ticked on every Channel that offers it.
 static void fill(MatrixModel& m)
 {
   char json[256];
-  edit(m, "{\"ch\":\"preset\",\"name\":\"0123456789abcdef\"}");
-  m.setAddOn({ true, 0x40, 1, 2 });
+  edit(m, ("{\"ch\":\"preset\",\"name\":\"" + longestName(0) + "\"}").c_str());
+  edit(m, "{\"ch\":\"spdif\",\"sel\":327680}");
+  m.setAddOn({ true, 255, 255, 255 });
   for (int c = 0; c < 12; c++)
   {
     const char* ch = c < 4 ? "bus" : "out";
     const int idx = c < 4 ? c : c - 4;
-    snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"name\":\"Channel 6789ab%02d\"}", ch, idx, c);
+    snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"name\":\"%s\"}", ch, idx, longestName(c).c_str());
     edit(m, json);
+    if (c < 2 || c >= 4)  // Input 3/4: name and Slots only
+    {
+      snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"mute\":false,\"gain\":" LONGEST_GAIN ",%s}", ch, idx,
+               c < 2 ? "\"source\":131072" : "\"delayUs\":40000");
+      edit(m, json);
+    }
     for (int k = 0; k < kBiquads; k++)
     {
-      snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"slot\":{\"op\":\"add\",\"type\":\"hp\",\"freq\":%d.5}}", ch, idx, 1000 + k);
+      snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"slot\":{\"op\":\"add\",\"type\":\"hp\",\"order\":1," LONGEST_SLOT "}}", ch, idx);
       edit(m, json);
     }
   }
@@ -74,7 +85,7 @@ static void fill(MatrixModel& m)
     {
       snprintf(json, sizeof(json), "{\"link\":{\"side\":\"%s\",\"op\":\"add\"}}", side);
       edit(m, json);
-      snprintf(json, sizeof(json), "{\"link\":{\"side\":\"%s\",\"i\":%d,\"name\":\"Link 6789abcdef%d\"}}", side, i, i);
+      snprintf(json, sizeof(json), "{\"link\":{\"side\":\"%s\",\"i\":%d,\"name\":\"%s\"}}", side, i, longestName(i).c_str());
       edit(m, json);
     }
     for (const char* aspect : { "mute", "filters", "gain", "delay", "polarity" })
@@ -90,6 +101,32 @@ static void fill(MatrixModel& m)
       }
     }
   }
+}
+
+// Export and Import: POST /matrix/import takes the largest Preset the model can write.
+static void theLargestPresetCanBeImportedAgain(const MatrixModel& full)
+{
+  const std::string preset = full.savePreset();
+  printf("largest Preset: %u bytes, import limit %u\n", (unsigned)preset.size(), (unsigned)MATRIX_PRESET_MAX_BYTES);
+  assert(preset.size() <= MATRIX_PRESET_MAX_BYTES);
+  NullPort port;
+  MatrixModel other(port, 4, 8, kBiquads, MATRIX_MAX_DELAY_SAMPLES, 2);
+  assert(other.importPreset(preset, 0, 0).ok());
+  assert(other.savePreset() == preset);
+}
+
+#ifdef __GLIBC__
+
+// A malloc of its own (operator new uses it too): records the largest block asked for, and
+// refuses blocks above a limit like a fragmented heap.
+static size_t largest = 0;
+static size_t limit = (size_t)-1;
+
+extern "C" void* __libc_malloc(size_t size);
+extern "C" void* malloc(size_t size) __THROW
+{
+  if (size > largest) largest = size;
+  return size > limit ? NULL : __libc_malloc(size);
 }
 
 static void stateNeedsNoBlockLargerThanItsText(const MatrixModel& full)
@@ -146,25 +183,22 @@ static void withoutMemoryNoIncompleteTextIsBuilt()
   assert(runsOutOfMemory(1000, [&]() { empty.parsePreset(&file[0], parsed); }));
 }
 
+#endif
+
 int main()
 {
   NullPort port;
   MatrixModel full(port, 4, 8, kBiquads, MATRIX_MAX_DELAY_SAMPLES, 2);
   fill(full);
+  theLargestPresetCanBeImportedAgain(full);
+#ifdef __GLIBC__
   stateNeedsNoBlockLargerThanItsText(full);
   storedPresetNeedsNoBlockLargerThanItsText(full);
   parsingAPresetNeedsNoBlockNearTheFileSize(full);
   withoutMemoryNoIncompleteTextIsBuilt();
+#else
+  printf("heap blocks skipped: needs glibc to measure them\n");
+#endif
   printf("all tests passed\n");
   return 0;
 }
-
-#else
-
-int main()
-{
-  printf("skipped: needs glibc to measure the heap blocks\n");
-  return 0;
-}
-
-#endif

@@ -107,6 +107,15 @@ def test_cpp_test_links_the_firmware_sources_from_its_header(tree):
     assert code == 0, out
 
 
+def test_cpp_test_and_its_sources_get_the_defines_from_its_header(tree):
+    write(tree / 'esp32' / 'aurora' / 'size.cpp', 'int size() { return SIZE; }\n')
+    write(tree / 'esp32' / 'test' / 'test_size.cpp',
+          '// Links: size.cpp\n// Defines: SIZE=3 EXTRA\n#ifndef EXTRA\n#error no EXTRA\n#endif\n'
+          'int size();\nint main() { return size() == 3 && SIZE == 3 ? 0 : 1; }\n')
+    code, out = run(tree)
+    assert code == 0, out
+
+
 JSON_TEST = ('// Uses: ArduinoJson\n#include <ArduinoJson.h>\n'
              'int main() { return ARDUINOJSON_FAKE == 42 ? 0 : 1; }\n')
 
