@@ -51,9 +51,11 @@ static std::string longestName(int n)
 }
 
 // The largest Preset the model can write: every Channel full of HP Slots (the most fields), every
-// name and number with the longest text, every switch false (longer than true), and every Link of
-// both sides, each aspect ticked on every Channel that offers it.
-static void fill(MatrixModel& m)
+// name and number with the longest text, every switch false (longer than true), codes and
+// delay with the most digits, and every Link of both sides. Each aspect is ticked on every Channel
+// that offers it, all in the first Link: a list of them is longer than lists of one.
+// gainInputs: the Input channels with Source, mute and gain, as given to the model.
+static void fill(MatrixModel& m, int gainInputs)
 {
   char json[256];
   edit(m, ("{\"ch\":\"preset\",\"name\":\"" + longestName(0) + "\"}").c_str());
@@ -65,10 +67,10 @@ static void fill(MatrixModel& m)
     const int idx = c < 4 ? c : c - 4;
     snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"name\":\"%s\"}", ch, idx, longestName(c).c_str());
     edit(m, json);
-    if (c < 2 || c >= 4)  // Input 3/4: name and Slots only
+    if (c < gainInputs || c >= 4)  // a filter-only Input channel: name and Slots only
     {
       snprintf(json, sizeof(json), "{\"ch\":\"%s\",\"idx\":%d,\"mute\":false,\"gain\":" LONGEST_GAIN ",%s}", ch, idx,
-               c < 2 ? "\"source\":131072" : "\"delayUs\":40000");
+               c < 4 ? "\"source\":131072" : "\"delayUs\":40000");
       edit(m, json);
     }
     for (int k = 0; k < kBiquads; k++)
@@ -92,11 +94,11 @@ static void fill(MatrixModel& m)
     {
       if (bus && (strcmp(aspect, "delay") == 0 || strcmp(aspect, "polarity") == 0))
         continue;
-      const int channels = !bus ? 8 : strcmp(aspect, "filters") == 0 ? 4 : 2;  // Input 3/4: Filters only
+      const int channels = !bus ? 8 : strcmp(aspect, "filters") == 0 ? 4 : gainInputs;  // the others: Filters only
       for (int ch = 0; ch < channels; ch++)
       {
         snprintf(json, sizeof(json), "{\"link\":{\"side\":\"%s\",\"i\":%d,\"aspect\":\"%s\",\"ch\":%d,\"on\":true}}",
-                 side, ch % links, aspect, ch);
+                 side, 0, aspect, ch);
         edit(m, json);
       }
     }
@@ -104,13 +106,15 @@ static void fill(MatrixModel& m)
 }
 
 // Export and Import: POST /matrix/import takes the largest Preset the model can write.
-static void theLargestPresetCanBeImportedAgain(const MatrixModel& full)
+static void theLargestPresetCanBeImportedAgain(int gainInputs)
 {
+  NullPort port;
+  MatrixModel full(port, 4, 8, kBiquads, MATRIX_MAX_DELAY_SAMPLES, gainInputs);
+  fill(full, gainInputs);
   const std::string preset = full.savePreset();
   printf("largest Preset: %u bytes, import limit %u\n", (unsigned)preset.size(), (unsigned)MATRIX_PRESET_MAX_BYTES);
   assert(preset.size() <= MATRIX_PRESET_MAX_BYTES);
-  NullPort port;
-  MatrixModel other(port, 4, 8, kBiquads, MATRIX_MAX_DELAY_SAMPLES, 2);
+  MatrixModel other(port, 4, 8, kBiquads, MATRIX_MAX_DELAY_SAMPLES, gainInputs);
   assert(other.importPreset(preset, 0, 0).ok());
   assert(other.savePreset() == preset);
 }
@@ -187,11 +191,12 @@ static void withoutMemoryNoIncompleteTextIsBuilt()
 
 int main()
 {
+  theLargestPresetCanBeImportedAgain(2);  // the matrix plugin
+  theLargestPresetCanBeImportedAgain(4);  // a plugin with a gain block on every Input channel
+#ifdef __GLIBC__
   NullPort port;
   MatrixModel full(port, 4, 8, kBiquads, MATRIX_MAX_DELAY_SAMPLES, 2);
-  fill(full);
-  theLargestPresetCanBeImportedAgain(full);
-#ifdef __GLIBC__
+  fill(full, 2);
   stateNeedsNoBlockLargerThanItsText(full);
   storedPresetNeedsNoBlockLargerThanItsText(full);
   parsingAPresetNeedsNoBlockNearTheFileSize(full);

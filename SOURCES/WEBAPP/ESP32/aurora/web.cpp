@@ -2054,7 +2054,7 @@ void setupWebserver (void)
         request->send( 400, "text/plain", "missing preset" );
         return;
       }
-      // in place: no copy of the up to 48 KB body (bodyChunk() NUL-terminated it)
+      // in place: no copy of the body of up to MATRIX_PRESET_MAX_BYTES (bodyChunk() NUL-terminated it)
       const MatrixEditResult edit = matrixImport( body, request->getParam( "preset" )->value().toInt() );
       if( edit.ok() )
       {

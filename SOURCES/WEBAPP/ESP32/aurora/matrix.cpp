@@ -557,7 +557,7 @@ void matrixLoop( void )
   failed = false;
   try
   {
-    // shared: i2cPost() copies the job, and the text is some 30 KB
+    // shared: i2cPost() copies the job, and the text of a full Preset is 35 KB and more
     const std::shared_ptr<std::string> json = std::make_shared<std::string>( model->savePreset() );
     int preset = model->preset();
     MatrixAddOn addOn = model->addOn();
