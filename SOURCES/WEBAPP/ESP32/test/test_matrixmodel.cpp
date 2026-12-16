@@ -2711,6 +2711,9 @@ static void assertStateIsComplete(const MatrixModel& m, int slots)
     }
   }
   assert(st["buses"].size() == 4 && st["outs"].size() == 8);
+  assert(st["spdifopts"].size() == 17);  // the last part before the Channels: the first to go missing
+  for (JsonObject s : st["spdifopts"].as<JsonArray>())
+    assert(s["n"].is<const char*>() && s["v"].is<long>());
   for (const char* key : { "buses", "outs" })
     for (JsonObject c : st[key].as<JsonArray>())
     {
@@ -2834,8 +2837,8 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
   assert(m.savePreset() == before);
 }
 
-// A Preset file of two Input and eight Output channels, its parts as given; the Input and
-// Output lists are the elements without brackets.
+// A Preset file of two Input and eight Output channels, its parts as given; the Input channel
+// and Output channel lists are the elements without brackets.
 static std::string presetText(const std::string& members)
 {
   return "{\"v\":5," + members + "}";

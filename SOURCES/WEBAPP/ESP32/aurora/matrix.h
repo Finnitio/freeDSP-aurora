@@ -41,8 +41,8 @@ void matrixEndPresetSwitch( void );
 
 /*! Applies a live edit and returns whether it was accepted, a bad request, a
  *  conflict (Preset switch in progress or stale "preset") or busy (the worker queue is
- *  full or out of memory; nothing has changed); on success state is the new state. The DSP writes are queued for the I2C worker, so this is safe in a
- *  web handler. */
+ *  full or out of memory; nothing has changed); on success state is the new state.
+ *  The DSP writes are queued for the I2C worker, so this is safe in a web handler. */
 MatrixEditResult matrixApply( JsonObject patch, std::string& state );
 
 /*! Import of an exported Preset file (Export's inverse) into the active Preset, made

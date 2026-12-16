@@ -387,13 +387,13 @@ private:
   std::string load( const std::string& json, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn = NULL );
   void applyParsed( const ParsedPreset& p, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn );
   /*! A Channel list of a Preset file: its length and the reason of its first bad Channel ("" = none). */
-  struct ChannelList
+  struct ChannelListResult
   {
     int count = 0;
     std::string reason;
   };
-  std::string splitPreset( char* json, ParsedPreset& out, ChannelList lists[] ) const;
-  std::string parseChannels( JsonScan& scan, MatrixChannelKind side, JsonDocument& doc, ParsedPreset& out, ChannelList& list ) const;
+  std::string splitPreset( char* json, ParsedPreset& out, ChannelListResult lists[] ) const;
+  std::string parseChannels( JsonScan& scan, MatrixChannelKind side, JsonDocument& doc, ParsedPreset& out, ChannelListResult& list ) const;
   void resetTo( MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn = NULL );
   /*! after >= 0: a filter-only Input channel following Input after + 1; it has no Source, mute or gain. */
   void putChannel( JsonObject o, const Channel& c, const char* selKey, bool withLimits, int after = -1 ) const;

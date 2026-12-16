@@ -2050,8 +2050,8 @@ void setupWebserver (void)
         free( body );  // the Preset is applied: make room for the state
         request->_tempObject = NULL;
         std::string state = matrixState();
-        if( state.empty() )  // unlike the other edits this one stays: say so
-          request->send( 503, "text/plain", "the Preset is imported, but there is not enough memory to show it; reload the page" );
+        if( state.empty() )  // out of memory, but the import stays: the page reads the state itself
+          request->send( 200, "application/json", "" );
         else
           sendText( request, "application/json", std::move( state ) );
       }

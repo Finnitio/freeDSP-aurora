@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <SPIFFS.h>
+#include <deque>
 #include <memory>
 #include <new>
 #include <vector>
@@ -30,11 +31,14 @@ struct Op
   MatrixAddOn addOn;  // OP_ADDON
 };
 
+/*! In small heap blocks: a whole Preset is some 370 writes, over 20 KB. */
+typedef std::deque<Op> OpList;
+
 /*! Collects the model's writes; they are executed after the model call. */
 class RecordPort : public MatrixPort
 {
 public:
-  std::vector<Op> ops;
+  OpList ops;
   void writeGain( MatrixChannelKind kind, int idx, double linear ) override { ops.push_back( { OP_GAIN, kind, idx, linear, 0, {}, {} } ); }
   void writeRoute( int out, int route ) override { ops.push_back( { OP_ROUTE, MATRIX_OUT, out, 0.0, (uint32_t)route, {}, {} } ); }
   void writeSource( int bus, uint32_t sel ) override { ops.push_back( { OP_SOURCE, MATRIX_BUS, bus, 0.0, sel, {}, {} } ); }
@@ -85,7 +89,7 @@ void writeWord( uint16_t addr, uint32_t w )
   ADAU1452_WRITE_BLOCK( addr, val, 4 );
 }
 
-void execOps( const std::vector<Op>& ops )
+void execOps( const OpList& ops )
 {
   for( size_t ii = 0; ii < ops.size(); ii++ )
   {
@@ -238,10 +242,10 @@ void matrixInit( void )
   volumeSaver = new MasterVolumeSaver( masterVolume.val );
   for( uint8_t ii = 0; ii < NUMPRESETS; ii++ )  // no lock needed yet: nothing else uses the model
   {
-    std::string json = readPresetFile( ii );
-    MatrixModel::ParsedPreset file;
     try
     {
+      std::string json = readPresetFile( ii );
+      MatrixModel::ParsedPreset file;
       if( !json.empty() && model->parsePreset( &json[0], file ).empty() )
         storedNames[ii] = file.name;
     }
@@ -312,7 +316,7 @@ void matrixWriteBaseline( void )
 {
   if( !model )
     return;
-  std::vector<Op> ops;
+  OpList ops;
   {
     ModelLock lock;
     port.ops.clear();
@@ -349,7 +353,7 @@ void matrixLoadPreset( void )
 
   const MatrixAddOn addOn = readAddOnFile( currentPreset );  // not set: keep the current config
 
-  std::vector<Op> ops;
+  OpList ops;
   std::string oldJson;  // changes of the previous Preset that Autosave has not stored yet
   MatrixAddOn oldAddOn;
   uint8_t oldPreset;
@@ -406,7 +410,7 @@ static MatrixEditResult editAndPost( Edit edit, std::string* reply, bool wholePr
   MatrixEditResult result = edit();
   if( !result.ok() )
     return result;
-  std::vector<Op> ops;
+  OpList ops;
   ops.swap( port.ops );
   const char* refused = NULL;
   try

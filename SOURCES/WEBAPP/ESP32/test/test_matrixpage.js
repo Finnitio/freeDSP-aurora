@@ -1327,6 +1327,17 @@ async function exportImportTests() {
     "edits resume after the import");
   sent.length = 0;
 
+  // Imported, but the DSP had no memory for the state (empty reply): the page reads it itself.
+  context.importPreset(file);
+  sent.length = 0;
+  state = sample();
+  state.outs[0].gain = -9;
+  held(res(true, 200, ""));
+  await settle();
+  assert.strictEqual(input("gout0").value, "-9", "the state is read after an empty reply");
+  assert.strictEqual(els.msg.textContent, "Preset imported");
+  state = sample();
+
   // A rejected file: the reason is shown and the state stays.
   context.st = sample();
   context.draw();

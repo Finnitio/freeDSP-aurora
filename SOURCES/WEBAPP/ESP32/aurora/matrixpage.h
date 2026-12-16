@@ -312,6 +312,7 @@ function importPreset(text){
   ask("/matrix/import?preset="+activePreset,{method:"POST",headers:{"Content-Type":"application/json"},body:text},ASK_LONG_MS)
    .then(function(r){return r.text().then(function(t){
      if(!r.ok){say("Import failed: "+t);if(r.status==409)return load();return;}
+     if(!t){say("Preset imported");return load();}  // no memory for the state in the reply
      seen=++seq;st=JSON.parse(t);activePreset=st.preset;draw();say("Preset imported"+renamedText(fileDoc(text)));});},
     function(){say("Import failed: no answer from the DSP");})
    .catch(function(){say("Import failed: unreadable reply from the DSP");})

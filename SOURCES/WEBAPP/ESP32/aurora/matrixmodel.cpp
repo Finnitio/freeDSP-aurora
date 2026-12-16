@@ -156,7 +156,6 @@ static bool spdifPairValid( long sel, int nout )
 }
 
 //==============================================================================
-//==============================================================================
 static MatrixCoef passthroughCoef( void )
 {
   MatrixCoef c ={ { 1, 0, 0 }, { 1, 0, 0 } };
@@ -1888,7 +1887,7 @@ static const char* const kPresetNotJson = "preset is not valid JSON";
  *  place in doc, and blanks the list. list receives the number of Channels and why the first bad
  *  one is refused. Returns "", or the reason if the list is too large or not valid JSON. */
 std::string MatrixModel::parseChannels( JsonScan& scan, MatrixChannelKind side, JsonDocument& doc,
-                                        ParsedPreset& out, ChannelList& list ) const
+                                        ParsedPreset& out, ChannelListResult& list ) const
 {
   // a Channel sits two levels down in the file
   const DeserializationOption::NestingLimit nesting( ARDUINOJSON_DEFAULT_NESTING_LIMIT - 2 );
@@ -1921,7 +1920,7 @@ std::string MatrixModel::parseChannels( JsonScan& scan, MatrixChannelKind side, 
 /*! Parses the Channel lists of a Preset file and blanks them, so that the rest fits a small
  *  document. lists is by MatrixChannelKind; of a repeated list the last one counts. Returns like
  *  parseChannels(); what is wrong outside the lists may be left to the parser of the rest. */
-std::string MatrixModel::splitPreset( char* json, ParsedPreset& out, ChannelList lists[] ) const
+std::string MatrixModel::splitPreset( char* json, ParsedPreset& out, ChannelListResult lists[] ) const
 {
   // In place, a member of a Preset file takes one pool slot per at least 6 characters
   // ("q":1,); one per 4 leaves room, and a small file needs no document of a full Channel.
@@ -1940,7 +1939,7 @@ std::string MatrixModel::splitPreset( char* json, ParsedPreset& out, ChannelList
     char* const key = scan.pos();
     if( !scan.value() )
       return kPresetNotJson;
-    ChannelList* list = NULL;
+    ChannelListResult* list = NULL;
     MatrixChannelKind side = MATRIX_BUS;
     for( MatrixChannelKind kind : { MATRIX_BUS, MATRIX_OUT } )
       if( JsonScan::keyIs( key, scan.pos(), kind == MATRIX_BUS ? "buses" : "outs" ) )
@@ -1951,7 +1950,7 @@ std::string MatrixModel::splitPreset( char* json, ParsedPreset& out, ChannelList
     if( !scan.space() || !scan.take( ':' ) || !scan.space() )
       return kPresetNotJson;
     if( list && *scan.pos() != 'n' )  // ArduinoJson: a null leaves the value of a repeated key as it was
-      *list = ChannelList();
+      *list = ChannelListResult();
     if( list && scan.take( '[' ) )
     {
       const std::string reason = parseChannels( scan, side, doc, out, *list );
@@ -1970,7 +1969,7 @@ std::string MatrixModel::parsePreset( char* json, ParsedPreset& out ) const
 {
   if( !json || !*json )
     return "empty preset file";
-  ChannelList lists[MATRIX_CHANNEL_KINDS];
+  ChannelListResult lists[MATRIX_CHANNEL_KINDS];
   const std::string split = splitPreset( json, out, lists );
   if( !split.empty() )
     return split;
