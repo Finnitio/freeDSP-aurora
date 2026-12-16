@@ -23,6 +23,7 @@ bool parseChannelKind( const char* ch, MatrixChannelKind& kind );
 const char* channelKindName( MatrixChannelKind kind );
 
 struct FilterFileRow;  // filterfile.h
+class JsonScan;        // jsonscan.h
 
 /*! Add-on B (SPDIF mux) I2C config of a Preset: one register write. set = false:
  *  unknown / no Add-on B, nothing is written. */
@@ -102,7 +103,7 @@ enum MatrixEditStatus
   MATRIX_EDIT_OK,
   MATRIX_EDIT_BAD_REQUEST,  // the patch itself is invalid
   MATRIX_EDIT_CONFLICT,     // a Preset switch is in progress or the patch was made against another Preset
-  MATRIX_EDIT_BUSY          // the worker queue is full; the patch was undone and may be sent again
+  MATRIX_EDIT_BUSY          // the worker queue is full or out of memory; the patch was undone and may be sent again
 };
 
 /*! HTTP status of the /matrix reply; 503 for busy, as /preset answers a full worker queue. */
@@ -202,7 +203,9 @@ public:
    *  has "after" (the index of the Input channel it follows) and no source, mute, gain or gainBypass.
    *  "routes" labels the Output routes by the shown name of their Input channel, the sum as
    *  "<name 1> + <name 2>"; an Input channel sharing its shown name with another (a stored
-   *  Preset from before names were unique) adds its label: "Sub (Input 1)". */
+   *  Preset from before names were unique) adds its label: "Sub (Input 1)".
+   *  Like savePreset() it needs no heap block larger than the text, and throws std::bad_alloc
+   *  when out of memory. */
   std::string stateJson( void ) const;
 
   /*! Coefficients of a Channel's active (not bypassed) biquads for the plot:
@@ -253,8 +256,10 @@ public:
 
   /*! Checks a Preset file without touching the model (no writes, no lock needed: it only
    *  reads the limits fixed at construction). Parses in place: json (NUL-terminated) is
-   *  modified. The JSON document is bounded by the largest valid Preset of this Plugin,
-   *  whatever the file size. Returns "" or the reason. */
+   *  modified. Each Channel is parsed in a document of its own, then the rest; a document is
+   *  bounded by the largest valid Channel or rest of this Plugin, whatever the file size.
+   *  Returns "" or the reason. Throws std::bad_alloc when out of memory, like everything that
+   *  parses a Preset. */
   std::string parsePreset( char* json, ParsedPreset& out ) const;
 
   /*! Import of an exported Preset file into the active Preset: writes like switchPreset()
@@ -346,14 +351,15 @@ private:
   static size_t maxLinks( MatrixChannelKind side ) { return side == MATRIX_BUS ? MATRIX_MAX_BUS_LINKS : MATRIX_MAX_OUT_LINKS; }
   /*! held receives the "held by" texts the cells point to; it must outlive the JSON document. */
   void putLinks( JsonObject side, MatrixChannelKind kind, std::vector<std::string>& held ) const;
-  size_t stateDocCapacity( void ) const;
-  size_t saveDocCapacity( void ) const;
+  size_t stateHeadCapacity( void ) const;
+  size_t channelDocCapacity( void ) const;
+  std::string withChannels( const JsonDocument& head, bool withLimits ) const;
+  size_t presetHeadCapacity( void ) const;
 
   typedef MatrixCoef Coef;
 
   double linear( const Channel& c ) const;
   static int used( const Channel& c );  // biquads taken by the Slots
-  int slotCount( void ) const;
   std::string applySlot( JsonObject op, Channel& c ) const;
   std::string editSlot( JsonObject op, Channel& c, int at ) const;
   void stages( const Channel& c, std::vector<Coef>& out ) const;
@@ -380,10 +386,17 @@ private:
                   const MatrixAddOn* addOn = NULL );
   std::string load( const std::string& json, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn = NULL );
   void applyParsed( const ParsedPreset& p, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn );
-  size_t presetDocCapacity( void ) const;
+  /*! A Channel list of a Preset file: its length and the reason of its first bad Channel ("" = none). */
+  struct ChannelList
+  {
+    int count = 0;
+    std::string reason;
+  };
+  std::string splitPreset( char* json, ParsedPreset& out, ChannelList lists[] ) const;
+  std::string parseChannels( JsonScan& scan, MatrixChannelKind side, JsonDocument& doc, ParsedPreset& out, ChannelList& list ) const;
   void resetTo( MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn = NULL );
   /*! after >= 0: a filter-only Input channel following Input after + 1; it has no Source, mute or gain. */
-  void putChannel( JsonArray arr, const Channel& c, const char* selKey, bool withLimits, int after = -1 ) const;
+  void putChannel( JsonObject o, const Channel& c, const char* selKey, bool withLimits, int after = -1 ) const;
   std::string readChannel( JsonObject o, MatrixChannelKind kind, int idx, Channel& c ) const;
 
   MatrixPort& port_;

@@ -1,9 +1,11 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <new>
 
 #include "matrixmodel.h"
 #include "AudioFilterFactory.h"
+#include "jsonscan.h"
 #include "filterfile.h"  // FilterFileRow only: no link dependency
 
 static std::string toString( const JsonDocument& doc );
@@ -154,14 +156,6 @@ static bool spdifPairValid( long sel, int nout )
 }
 
 //==============================================================================
-int MatrixModel::slotCount( void ) const
-{
-  int n = 0;
-  for( int b = 0; b < nbus_; b++ ) n += (int)bus_[b].slots.size();
-  for( int o = 0; o < nout_; o++ ) n += (int)out_[o].slots.size();
-  return n;
-}
-
 //==============================================================================
 static MatrixCoef passthroughCoef( void )
 {
@@ -1464,9 +1458,8 @@ bool MatrixModel::filterRow( const char* ch, int idx, FilterFileRow& row ) const
 }
 
 //==============================================================================
-void MatrixModel::putChannel( JsonArray arr, const Channel& c, const char* selKey, bool withLimits, int after ) const
+void MatrixModel::putChannel( JsonObject o, const Channel& c, const char* selKey, bool withLimits, int after ) const
 {
-  JsonObject o = arr.createNestedObject();
   o["name"] = c.name.c_str();
   if( after >= 0 )  // filter-only Input channel: no Source, mute or gain
   {
@@ -1526,13 +1519,70 @@ static std::string toString( const JsonDocument& doc )
   return s;
 }
 
-/*! Size of stateJson()'s document: what the model holds, because a document that is too small
- *  drops values silently and one that is too large may not fit the heap in one block. It holds
- *  no copied strings. */
-size_t MatrixModel::stateDocCapacity( void ) const
+/*! A document that got no memory drops every value silently: out of memory instead. */
+static void requireMemory( const JsonDocument& doc )
 {
-  // everything but Slots and Links: 458 values with 4 + 8 Channels
-  size_t size = JSON_ARRAY_SIZE( 640 ) + slotCount() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 9 ) );
+  if( doc.capacity() == 0 )
+    throw std::bad_alloc();
+}
+
+/*! Upper bound of the document of one Channel, in the state reply or a Preset file (parsed in
+ *  place): the keys putChannel() writes, with some room for unknown ones in a file. */
+size_t MatrixModel::channelDocCapacity( void ) const
+{
+  return JSON_OBJECT_SIZE( 14 ) + JSON_ARRAY_SIZE( nbiquad_ ) + nbiquad_ * JSON_OBJECT_SIZE( 10 );
+}
+
+/*! The text of head with the Channels as its last members "buses" and "outs". Each Channel has
+ *  the document to itself, and the text is measured first: no heap block is larger than the
+ *  text, however many Channels are full. */
+std::string MatrixModel::withChannels( const JsonDocument& head, bool withLimits ) const
+{
+  DynamicJsonDocument doc( channelDocCapacity() );
+  requireMemory( doc );
+  std::string s;
+  size_t len = 0;
+  for( bool write : { false, true } )
+  {
+    if( write )
+      s = std::string( len, 0 );
+    len = 0;
+    const auto putJson = [&]( const JsonDocument& json )
+    {
+      len += write ? serializeJson( json, &s[len], s.size() - len + 1 ) : measureJson( json );
+    };
+    const auto putText = [&]( const char* text )
+    {
+      if( write )
+        s.replace( len, strlen( text ), text );
+      len += strlen( text );
+    };
+    putJson( head );
+    len--;  // the Channels go before the closing brace
+    for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
+    {
+      const bool isBus = ( side == MATRIX_BUS );
+      putText( isBus ? ",\"buses\":[" : ",\"outs\":[" );
+      for( int i = 0; i < channelCount( side ); i++ )
+      {
+        if( i > 0 )
+          putText( "," );
+        putChannel( doc.to<JsonObject>(), channels( side )[i], isBus ? "source" : "route", withLimits,
+                    isBus ? followed( i ) : -1 );
+        putJson( doc );
+      }
+      putText( "]" );
+    }
+    putText( "}" );
+  }
+  return s;
+}
+
+/*! Size of stateJson()'s document, which holds everything but the Channels: one that is too
+ *  small drops values silently. It holds no copied strings. */
+size_t MatrixModel::stateHeadCapacity( void ) const
+{
+  size_t size = JSON_ARRAY_SIZE( 400 );  // everything but the Links
   for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
     size += links_[side].size() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 2 ) + JSON_OBJECT_SIZE( MATRIX_ASPECT_COUNT )
                                     + MATRIX_ASPECT_COUNT * JSON_ARRAY_SIZE( channelCount( side ) ) );
@@ -1541,7 +1591,8 @@ size_t MatrixModel::stateDocCapacity( void ) const
 
 std::string MatrixModel::stateJson( void ) const
 {
-  DynamicJsonDocument doc( stateDocCapacity() );
+  DynamicJsonDocument doc( stateHeadCapacity() );
+  requireMemory( doc );
   doc["preset"] = preset_;
   doc["presetname"] = name_.c_str();
   doc["nbus"] = nbus_;
@@ -1613,29 +1664,22 @@ std::string MatrixModel::stateJson( void ) const
     s["n"] = spdifNames[n].c_str();
     s["v"] = (long)spdifPairCode( n );
   }
-  JsonArray buses = doc.createNestedArray( "buses" );
-  for( int b = 0; b < nbus_; b++ )
-    putChannel( buses, bus_[b], "source", true, followed( b ) );
-  JsonArray outs = doc.createNestedArray( "outs" );
-  for( int o = 0; o < nout_; o++ )
-    putChannel( outs, out_[o], "route", true );
-  return toString( doc );
+  return withChannels( doc, true );
 }
 
-/*! Size of savePreset()'s document, see stateDocCapacity(). */
-size_t MatrixModel::saveDocCapacity( void ) const
+/*! Upper bound of the document of a valid Preset file of this Plugin without its Channels: the
+ *  keys savePreset() writes, with some room for unknown ones in a file. */
+size_t MatrixModel::presetHeadCapacity( void ) const
 {
-  // everything but Slots and Links: 112 values with 4 + 8 Channels, a name and an Add-on B config
-  size_t size = JSON_ARRAY_SIZE( 160 ) + slotCount() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 8 ) );
-  for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
-    size += links_[side].size() * ( JSON_ARRAY_SIZE( 1 ) + JSON_OBJECT_SIZE( 1 + MATRIX_ASPECT_COUNT ) )
-          + MATRIX_ASPECT_COUNT * JSON_ARRAY_SIZE( channelCount( side ) );  // a Channel is ticked once per aspect
-  return size;
+  const size_t link = JSON_OBJECT_SIZE( 1 + MATRIX_ASPECT_COUNT ) + MATRIX_ASPECT_COUNT * JSON_ARRAY_SIZE( MATRIX_MAX_OUT );
+  return JSON_OBJECT_SIZE( 8 ) + JSON_ARRAY_SIZE( 3 ) + JSON_OBJECT_SIZE( 2 ) + JSON_ARRAY_SIZE( MATRIX_MAX_BUS_LINKS )
+       + JSON_ARRAY_SIZE( MATRIX_MAX_OUT_LINKS ) + ( MATRIX_MAX_BUS_LINKS + MATRIX_MAX_OUT_LINKS ) * link;
 }
 
 std::string MatrixModel::savePreset( void ) const
 {
-  DynamicJsonDocument doc( saveDocCapacity() );
+  DynamicJsonDocument doc( presetHeadCapacity() );
+  requireMemory( doc );
   doc["v"] = kPresetVersion;
   if( !name_.empty() )
     doc["name"] = name_.c_str();
@@ -1665,13 +1709,7 @@ std::string MatrixModel::savePreset( void ) const
       }
     }
   }
-  JsonArray buses = doc.createNestedArray( "buses" );
-  for( int b = 0; b < nbus_; b++ )
-    putChannel( buses, bus_[b], "source", false, followed( b ) );
-  JsonArray outs = doc.createNestedArray( "outs" );
-  for( int o = 0; o < nout_; o++ )
-    putChannel( outs, out_[o], "route", false );
-  return toString( doc );
+  return withChannels( doc, false );
 }
 
 std::string MatrixModel::readChannel( JsonObject o, MatrixChannelKind kind, int idx, Channel& c ) const
@@ -1843,42 +1881,108 @@ std::string MatrixModel::load( const std::string& json, MatrixRampSet* ramp, boo
   return "";
 }
 
-/*! Upper bound of the JSON document of a valid Preset file of this Plugin, parsed in
- *  place (no string copies): the keys savePreset() writes, with some room for the
- *  optional ones of older versions, and nbiquad_ Slots per Channel. */
-size_t MatrixModel::presetDocCapacity( void ) const
+static const char* const kPresetTooLarge = "preset is too large";
+static const char* const kPresetNotJson = "preset is not valid JSON";
+
+/*! Parses the Channel list of a side (scan stands behind its bracket) into out, each Channel in
+ *  place in doc, and blanks the list. list receives the number of Channels and why the first bad
+ *  one is refused. Returns "", or the reason if the list is too large or not valid JSON. */
+std::string MatrixModel::parseChannels( JsonScan& scan, MatrixChannelKind side, JsonDocument& doc,
+                                        ParsedPreset& out, ChannelList& list ) const
 {
-  const size_t slot = JSON_OBJECT_SIZE( 10 );
-  const size_t channel = JSON_OBJECT_SIZE( 14 ) + JSON_ARRAY_SIZE( nbiquad_ ) + nbiquad_ * slot;
-  const size_t link = JSON_OBJECT_SIZE( 1 + MATRIX_ASPECT_COUNT ) + MATRIX_ASPECT_COUNT * JSON_ARRAY_SIZE( MATRIX_MAX_OUT );
-  const size_t links = JSON_OBJECT_SIZE( 2 ) + JSON_ARRAY_SIZE( MATRIX_MAX_BUS_LINKS ) + JSON_ARRAY_SIZE( MATRIX_MAX_OUT_LINKS )
-                     + ( MATRIX_MAX_BUS_LINKS + MATRIX_MAX_OUT_LINKS ) * link;
-  return JSON_OBJECT_SIZE( 8 ) + links + JSON_ARRAY_SIZE( 3 ) + JSON_ARRAY_SIZE( nbus_ ) + JSON_ARRAY_SIZE( nout_ )
-       + ( nbus_ + nout_ ) * channel;
+  // a Channel sits two levels down in the file
+  const DeserializationOption::NestingLimit nesting( ARDUINOJSON_DEFAULT_NESTING_LIMIT - 2 );
+  char* const begin = scan.pos();
+  if( !scan.space() )
+    return kPresetNotJson;
+  while( *scan.pos() != ']' || list.count > 0 )
+  {
+    char* const text = scan.pos();
+    if( !scan.value() )
+      return kPresetNotJson;
+    const DeserializationError err = deserializeJson( doc, text, scan.pos() - text, nesting );
+    if( err )
+      return err == DeserializationError::NoMemory ? kPresetTooLarge : kPresetNotJson;
+    const int idx = list.count++;
+    if( idx < channelCount( side ) && list.reason.empty() )
+      list.reason = readChannel( doc.as<JsonObject>(), side, idx, ( side == MATRIX_BUS ? out.bus : out.out )[idx] );
+    if( !scan.space() )
+      return kPresetNotJson;
+    if( *scan.pos() == ']' )
+      break;
+    if( !scan.take( ',' ) || !scan.space() )
+      return kPresetNotJson;
+  }
+  memset( begin, ' ', scan.pos() - begin );
+  scan.take( ']' );
+  return "";
+}
+
+/*! Parses the Channel lists of a Preset file and blanks them, so that the rest fits a small
+ *  document. lists is by MatrixChannelKind; of a repeated list the last one counts. Returns like
+ *  parseChannels(); what is wrong outside the lists may be left to the parser of the rest. */
+std::string MatrixModel::splitPreset( char* json, ParsedPreset& out, ChannelList lists[] ) const
+{
+  // In place, a member of a Preset file takes one pool slot per at least 6 characters
+  // ("q":1,); one per 4 leaves room, and a small file needs no document of a full Channel.
+  const size_t bySize = ( strlen( json ) / 4 + 64 ) * JSON_ARRAY_SIZE( 1 );
+  DynamicJsonDocument doc( bySize < channelDocCapacity() ? bySize : channelDocCapacity() );
+  requireMemory( doc );
+  JsonScan scan( json );
+  if( !scan.space() || !scan.take( '{' ) )
+    return "";  // no object
+  do
+  {
+    if( !scan.space() )
+      return kPresetNotJson;
+    if( *scan.pos() == '}' )  // an empty object; behind a comma the parser of the rest refuses it
+      return "";
+    char* const key = scan.pos();
+    if( !scan.value() )
+      return kPresetNotJson;
+    ChannelList* list = NULL;
+    MatrixChannelKind side = MATRIX_BUS;
+    for( MatrixChannelKind kind : { MATRIX_BUS, MATRIX_OUT } )
+      if( JsonScan::keyIs( key, scan.pos(), kind == MATRIX_BUS ? "buses" : "outs" ) )
+      {
+        side = kind;
+        list = &lists[kind];
+      }
+    if( !scan.space() || !scan.take( ':' ) || !scan.space() )
+      return kPresetNotJson;
+    if( list && *scan.pos() != 'n' )  // ArduinoJson: a null leaves the value of a repeated key as it was
+      *list = ChannelList();
+    if( list && scan.take( '[' ) )
+    {
+      const std::string reason = parseChannels( scan, side, doc, out, *list );
+      if( !reason.empty() )
+        return reason;
+    }
+    else if( !scan.value() )
+      return kPresetNotJson;
+    if( !scan.space() )
+      return kPresetNotJson;
+  } while( scan.take( ',' ) );
+  return "";
 }
 
 std::string MatrixModel::parsePreset( char* json, ParsedPreset& out ) const
 {
   if( !json || !*json )
     return "empty preset file";
-  // In place, a member of a Preset file takes one pool slot per at least 6 characters
-  // ("q":1,); one per 4 leaves room, and a small file needs no document of the largest
-  // Preset. One try only: a failed parse has changed json.
-  const size_t bySize = ( strlen( json ) / 4 + 64 ) * JSON_ARRAY_SIZE( 1 );
-  DynamicJsonDocument doc( bySize < presetDocCapacity() ? bySize : presetDocCapacity() );
-  if( doc.capacity() == 0 )
-    return "not enough memory for the preset";
+  ChannelList lists[MATRIX_CHANNEL_KINDS];
+  const std::string split = splitPreset( json, out, lists );
+  if( !split.empty() )
+    return split;
+  DynamicJsonDocument doc( presetHeadCapacity() );  // the rest of the file
+  requireMemory( doc );
   const DeserializationError jerr = deserializeJson( doc, json );
-  if( jerr == DeserializationError::NoMemory )
-    return "preset is too large";
   if( jerr )
-    return "preset is not valid JSON";
+    return jerr == DeserializationError::NoMemory ? kPresetTooLarge : kPresetNotJson;
   const int version = doc["v"] | 0;
   if( version != kPresetVersion )  // no migration: an older Preset falls back to the Baseline
     return version >= 1 && version < kPresetVersion ? "preset version too old" : "unknown preset version";
-  JsonArray buses = doc["buses"];
-  JsonArray outs = doc["outs"];
-  if( (int)buses.size() != nbus_ || (int)outs.size() != nout_ )
+  if( lists[MATRIX_BUS].count != nbus_ || lists[MATRIX_OUT].count != nout_ )
     return "preset has the wrong channel count";
 
   out.name.clear();  // optional: unnamed Presets and those from before Preset names have none
@@ -1916,19 +2020,7 @@ std::string MatrixModel::parsePreset( char* json, ParsedPreset& out ) const
       return err;
   }
 
-  for( int b = 0; b < nbus_; b++ )
-  {
-    std::string err = readChannel( buses[b], MATRIX_BUS, b, out.bus[b] );
-    if( !err.empty() )
-      return err;
-  }
-  for( int o = 0; o < nout_; o++ )
-  {
-    std::string err = readChannel( outs[o], MATRIX_OUT, o, out.out[o] );
-    if( !err.empty() )
-      return err;
-  }
-  return "";
+  return lists[MATRIX_BUS].reason.empty() ? lists[MATRIX_OUT].reason : lists[MATRIX_BUS].reason;
 }
 
 void MatrixModel::applyParsed( const ParsedPreset& p, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn )

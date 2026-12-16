@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <SPIFFS.h>
+#include <memory>
+#include <new>
 #include <vector>
 
 #include "matrix.h"
@@ -61,6 +63,14 @@ std::string storedNames[NUMPRESETS];
 bool presetLoaded = false;
 
 const char* const MASTER_VOLUME_FILE = "/mastervol.txt";
+const char* const OUT_OF_MEMORY = "not enough memory";
+const uint32_t SAVE_RETRY_MS = 5000;  // Autosave that ran out of memory
+
+void logOutOfMemory( const char* what )
+{
+  Serial.print( F("[ERROR] matrix: not enough memory: ") );
+  Serial.println( what );
+}
 
 class ModelLock
 {
@@ -230,8 +240,15 @@ void matrixInit( void )
   {
     std::string json = readPresetFile( ii );
     MatrixModel::ParsedPreset file;
-    if( !json.empty() && model->parsePreset( &json[0], file ).empty() )
-      storedNames[ii] = file.name;
+    try
+    {
+      if( !json.empty() && model->parsePreset( &json[0], file ).empty() )
+        storedNames[ii] = file.name;
+    }
+    catch( const std::bad_alloc& )
+    {
+      logOutOfMemory( "reading a Preset name" );
+    }
   }
 }
 
@@ -312,10 +329,23 @@ void matrixLoadPreset( void )
   if( !model )
     return;
 
-  std::string json = readPresetFile( currentPreset );
-  // parsed before the lock (it does not touch the model), in place: json is not needed after
+  // parsed before the lock (it does not touch the model), in place; the text is freed before
+  // the old Preset's is built
   MatrixModel::ParsedPreset file;
-  const std::string err = json.empty() ? "no preset file" : model->parsePreset( &json[0], file );
+  std::string err = "no preset file";
+  bool stored = false;
+  try
+  {
+    std::string json = readPresetFile( currentPreset );
+    stored = !json.empty();
+    if( stored )
+      err = model->parsePreset( &json[0], file );
+  }
+  catch( const std::bad_alloc& )
+  {
+    stored = true;  // a missing file needs no memory
+    err = OUT_OF_MEMORY;
+  }
 
   const MatrixAddOn addOn = readAddOnFile( currentPreset );  // not set: keep the current config
 
@@ -330,8 +360,15 @@ void matrixLoadPreset( void )
       storedNames[oldPreset] = model->presetName();
     if( model->dirty() && !keepStored )
     {
-      oldJson = model->savePreset();
-      oldAddOn = model->addOn();
+      try
+      {
+        oldJson = model->savePreset();
+        oldAddOn = model->addOn();
+      }
+      catch( const std::bad_alloc& )
+      {
+        logOutOfMemory( "the last changes of the previous Preset are lost" );
+      }
     }
     port.ops.clear();
     // only the difference, inside the shared ramp; a failed load writes nothing
@@ -343,7 +380,7 @@ void matrixLoadPreset( void )
       Serial.print( F("matrix: using defaults: ") );
       Serial.println( err.c_str() );
       model->switchToDefaults( &addOn );
-      keepStored = !json.empty();  // an existing file stays as it is; edits are not autosaved
+      keepStored = stored;  // an existing file stays as it is; edits are not autosaved
     }
     model->setPreset( currentPreset );
     presetLoaded = true;
@@ -354,12 +391,15 @@ void matrixLoadPreset( void )
   execOps( ops );
 }
 
-/*! Runs one model edit under the lock and posts its DSP writes to the worker. A refused post
- *  undoes the edit ("busy"). posted() runs under the same lock after a successful post.
+/*! Runs one model edit under the lock and posts its DSP writes to the worker. reply (optional)
+ *  receives the new state. It is built before the post, so that running out of memory undoes the
+ *  edit like a refused post does ("busy"): the page takes both for an edit that did not happen.
+ *  wholePreset: the edit replaced the whole active Preset, so it is valid now and Autosave may
+ *  overwrite its file.
  *  i2cPost() does not block, so the post stays under the lock: a refused post is undone
  *  before anyone else sees the model, and posts keep the order of the model changes. */
-template<typename Edit, typename Posted>
-static MatrixEditResult editAndPost( Edit edit, Posted posted )
+template<typename Edit>
+static MatrixEditResult editAndPost( Edit edit, std::string* reply, bool wholePreset = false )
 {
   ModelLock lock;
   port.ops.clear();
@@ -368,12 +408,25 @@ static MatrixEditResult editAndPost( Edit edit, Posted posted )
     return result;
   std::vector<Op> ops;
   ops.swap( port.ops );
-  if( !ops.empty() && !i2cPost( [ops]() { execOps( ops ); } ) )
+  const char* refused = NULL;
+  try
+  {
+    if( reply )
+      *reply = model->stateJson();
+    if( !ops.empty() && !i2cPost( [ops]() { execOps( ops ); } ) )
+      refused = "busy";
+  }
+  catch( const std::bad_alloc& )
+  {
+    refused = OUT_OF_MEMORY;
+  }
+  if( refused )
   {
     model->undo();
-    return { MATRIX_EDIT_BUSY, "busy" };
+    return { MATRIX_EDIT_BUSY, refused };
   }
-  posted();
+  if( wholePreset )
+    keepStored = false;
   return result;
 }
 
@@ -381,8 +434,7 @@ MatrixEditResult matrixApply( JsonObject patch, std::string& state )
 {
   if( !model )
     return { MATRIX_EDIT_BAD_REQUEST, "not a matrix plugin" };
-  return editAndPost( [&]() { return model->apply( patch, millis() ); },
-                      [&]() { state = model->stateJson(); } );  // the reply shows exactly this edit
+  return editAndPost( [&]() { return model->apply( patch, millis() ); }, &state );
 }
 
 MatrixEditResult matrixImport( char* json, int preset )
@@ -391,23 +443,26 @@ MatrixEditResult matrixImport( char* json, int preset )
     return { MATRIX_EDIT_BAD_REQUEST, "not a matrix plugin" };
   // The costly parse needs no lock: the worker and loop() go on meanwhile.
   MatrixModel::ParsedPreset file;
-  const std::string reason = model->parsePreset( json, file );
-  if( !reason.empty() )
-    return { MATRIX_EDIT_BAD_REQUEST, reason };
+  try
+  {
+    const std::string reason = model->parsePreset( json, file );
+    if( !reason.empty() )
+      return { MATRIX_EDIT_BAD_REQUEST, reason };
+  }
+  catch( const std::bad_alloc& )
+  {
+    return { MATRIX_EDIT_BUSY, OUT_OF_MEMORY };
+  }
   if( Settings.addonid != ADDON_B )
     file.addOn = MatrixAddOn();  // no SPDIF mux to write the file's config to
-  // keepStored = false: the active Preset is valid now, Autosave may overwrite its file
-  return editAndPost( [&]() { return model->importPreset( file, preset, millis() ); },
-                      [&]() { keepStored = false; } );
+  return editAndPost( [&]() { return model->importPreset( file, preset, millis() ); }, NULL, true );
 }
 
 MatrixEditResult matrixClear( int preset, std::string& state )
 {
   if( !model )
     return { MATRIX_EDIT_BAD_REQUEST, "not a matrix plugin" };
-  // keepStored = false: like an import, the active Preset is valid now and Autosave stores it
-  return editAndPost( [&]() { return model->clearPreset( preset, millis() ); },
-                      [&]() { keepStored = false; state = model->stateJson(); } );
+  return editAndPost( [&]() { return model->clearPreset( preset, millis() ); }, &state, true );
 }
 
 MatrixEditResult matrixImportFilterFile( const char* ch, int idx, int preset, const char* text, size_t len,
@@ -425,7 +480,7 @@ MatrixEditResult matrixImportFilterFile( const char* ch, int idx, int preset, co
   if( parseFilterFileFor( *model, ch, idx, text, len, row, errors ) != MATRIX_EDIT_OK )
     return { MATRIX_EDIT_BAD_REQUEST, errors.empty() ? "" : errors[0] };
   const MatrixEditResult result = editAndPost( [&]() { return applyFilterFile( *model, ch, idx, preset, row, millis() ); },
-                                               [&]() { state = model->stateJson(); } );
+                                               &state );
   if( !result.ok() )
     errors.assign( 1, result.reason );
   return result;
@@ -435,8 +490,16 @@ std::string matrixPresetJson( void )
 {
   if( !model )
     return "";
-  ModelLock lock;
-  return model->savePreset();
+  try
+  {
+    ModelLock lock;
+    return model->savePreset();
+  }
+  catch( const std::bad_alloc& )
+  {
+    logOutOfMemory( "Preset export" );
+    return "";
+  }
 }
 
 MatrixEditResult matrixSetAddOn( uint8_t addr, uint8_t reg, uint8_t data )
@@ -458,8 +521,16 @@ std::string matrixState( void )
 {
   if( !model )
     return "{}";
-  ModelLock lock;
-  return model->stateJson();
+  try
+  {
+    ModelLock lock;
+    return model->stateJson();
+  }
+  catch( const std::bad_alloc& )
+  {
+    logOutOfMemory( "matrix state" );
+    return "";
+  }
 }
 
 void matrixLoop( void )
@@ -475,10 +546,25 @@ void matrixLoop( void )
   }
   if( keepStored || !model->saveDue( millis() ) )
     return;
-  std::string json = model->savePreset();
-  int preset = model->preset();
-  MatrixAddOn addOn = model->addOn();
-  // only a queued save counts as saved; otherwise it is retried on the next call
-  if( i2cPost( [json, preset, addOn]() { savePreset( preset, json, addOn ); } ) )
-    model->markSaved();
+  static bool failed = false;
+  static uint32_t failedAt = 0;
+  if( failed && (uint32_t)( millis() - failedAt ) < SAVE_RETRY_MS )
+    return;
+  failed = false;
+  try
+  {
+    // shared: i2cPost() copies the job, and the text is some 30 KB
+    const std::shared_ptr<std::string> json = std::make_shared<std::string>( model->savePreset() );
+    int preset = model->preset();
+    MatrixAddOn addOn = model->addOn();
+    // only a queued save counts as saved; otherwise it is retried on the next call
+    if( i2cPost( [json, preset, addOn]() { savePreset( preset, *json, addOn ); } ) )
+      model->markSaved();
+  }
+  catch( const std::bad_alloc& )
+  {
+    logOutOfMemory( "Autosave, trying again" );
+    failed = true;
+    failedAt = millis();
+  }
 }

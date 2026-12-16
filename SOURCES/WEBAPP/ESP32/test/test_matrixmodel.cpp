@@ -2834,6 +2834,144 @@ static void largestPresetLoadsAndABloatedFileIsRejected()
   assert(m.savePreset() == before);
 }
 
+// A Preset file of two Input and eight Output channels, its parts as given; the Input and
+// Output lists are the elements without brackets.
+static std::string presetText(const std::string& members)
+{
+  return "{\"v\":5," + members + "}";
+}
+
+static std::string inputs(const char* name1, const char* name2 = "B")
+{
+  return std::string("{\"name\":\"") + name1 + "\",\"mute\":false,\"gain\":0,\"source\":0},{\"name\":\"" + name2
+         + "\",\"mute\":false,\"gain\":-6,\"source\":1}";
+}
+
+static std::string outputs(int count = 8, int bad = -1)
+{
+  std::string s;
+  for (int o = 0; o < count; o++)
+    s += std::string(o ? "," : "") + "{\"name\":\"O" + std::to_string(o) + "\",\"mute\":true,\"gain\":"
+         + (o == bad ? "99" : "0") + ",\"route\":" + std::to_string(o % 3) + "}";
+  return s;
+}
+
+static std::string loadText(MatrixModel& m, const std::string& members) { return m.loadPreset(presetText(members)); }
+
+// The Channel lists are split before they are parsed: the split takes every notation the JSON parser takes.
+static void presetFileInAnyNotationLoads()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 2);
+  const std::string buses = "\"buses\":[" + inputs("A") + "]", outs = "\"outs\":[" + outputs() + "]";
+  assert(loadText(m, buses + "," + outs).empty());
+  const std::string plain = m.savePreset();
+
+  const std::string same[] = {
+    outs + "," + buses,  // any order
+    "'buses':[" + inputs("A") + "],outs:[" + outputs() + "]",
+  };
+  for (const std::string& members : same)
+  {
+    m.loadDefaults();
+    assert(loadText(m, members).empty());
+    assert(m.savePreset() == plain);
+  }
+
+  // comments wherever a space may be, holding brackets, quotes and keys
+  m.loadDefaults();
+  assert(m.loadPreset("/* { */ // [ \" \n{/*\"buses\":[*/v:5 /**/, // ]}\n buses /* ' */ : /*[*/ [ /* ] **/ " + inputs("A")
+                      + " // ,\n ] , outs:[" + outputs() + "/*]*/]/*}*/} trailing").empty());
+  assert(m.savePreset() == plain);
+
+  // single quotes, escapes, and brackets inside strings
+  m.loadDefaults();
+  assert(loadText(m, "'note':'buses\":[ \\' } ]','buses':[{'name':'a]}\"\\'[{,','mute':false,'gain':0,'source':0},"
+                     "{name:\"//'/*\\\"\\\\\",mute:false,gain:-6,source:1}]," + outs).empty());
+  DynamicJsonDocument st = stateOf(m);
+  assert(st["buses"][0]["name"] == "a]}\"'[{," && st["buses"][1]["name"] == "//'/*\"\\");
+  assert(st["buses"][1]["gain"] == -6 && st["outs"][7]["name"] == "O7");
+
+  // an escaped key is the same key
+  m.loadDefaults();
+  assert(loadText(m, "\"bu\\ses\":[" + inputs("A") + "]," + outs).empty());
+  assert(m.savePreset() == plain);
+}
+
+static void lastValueOfARepeatedChannelListWins()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 2);
+  const std::string outs = ",\"outs\":[" + outputs() + "]";
+  const std::string a = "\"buses\":[" + inputs("A") + "]", z = "\"buses\":[" + inputs("Z") + "]";
+  assert(loadText(m, a + outs + "," + z).empty());
+  assert(stateOf(m)["buses"][0]["name"] == "Z");
+  // a bad Channel in the list that does not count is no error; in the one that does it is
+  const std::string bad = "\"buses\":[{}," + inputs("A") + "]";
+  assert(loadText(m, bad + "," + a + outs).empty());
+  assert(stateOf(m)["buses"][0]["name"] == "A");
+  assert(loadText(m, a + "," + bad + outs) == "preset has the wrong channel count");
+  assert(loadText(m, a + ",\"buses\":7" + outs) == "preset has the wrong channel count");
+  assert(loadText(m, a + ",\"buses\":[]" + outs) == "preset has the wrong channel count");
+  assert(loadText(m, a + ",\"buses\":null" + outs).empty());  // the JSON parser's null replaces nothing
+  // the same names further down are not the Channel lists
+  assert(loadText(m, "\"x\":{\"buses\":[1],\"outs\":[]}," + a + outs + ",\"y\":[{\"outs\":[2]}]").empty());
+}
+
+static void errorsInAPresetFileAreReportedInOrder()
+{
+  FakePort port;
+  MatrixModel m(port, 2, 8, 2);
+  const std::string before = m.savePreset();
+  const std::string buses = "\"buses\":[" + inputs("A") + "]", outs = "\"outs\":[" + outputs() + "]";
+  const std::string badBus = "\"buses\":[" + inputs("12345678901234567") + "]", badOut = "\"outs\":[" + outputs(8, 3) + "]";
+  const char* const kCount = "preset has the wrong channel count";
+  const char* const kJson = "preset is not valid JSON";
+
+  // the wrong Channel count, whatever the Channels hold
+  assert(loadText(m, buses) == kCount);
+  assert(loadText(m, buses + ",\"outs\":[" + outputs(7) + "]") == kCount);
+  assert(loadText(m, buses + ",\"outs\":[" + outputs(9, 3) + "]") == kCount);
+  assert(loadText(m, "\"buses\":{\"a\":1}," + outs) == kCount);
+
+  // the first bad Channel comes last, Input before Output channels; the version comes first
+  assert(loadText(m, badOut + "," + badBus) == "bad name");
+  assert(loadText(m, buses + "," + badOut) == "bad gain");
+  assert(loadText(m, "\"buses\":[7,[]]," + outs) == "bad name");
+  assert(loadText(m, "\"buses\":[\"x\",null]," + outs) == "bad name");
+  assert(loadText(m, badBus + "," + badOut + ",\"spdif\":-1") == "bad spdif");
+  assert(loadText(m, badBus + "," + outs + ",\"v\":4") == "preset version too old");
+  assert(m.loadPreset("[1]") == "unknown preset version" && m.loadPreset("{}") == "unknown preset version");
+
+  // not valid JSON comes before everything else, wherever it is
+  const std::string broken[] = {
+    "\"buses\":[" + inputs("A") + ",]," + outs,
+    "\"buses\":[," + inputs("A") + "]," + outs,
+    "\"buses\":[{\"name\":\"A\"} {\"name\":\"B\"}]," + outs,
+    "\"buses\":[{\"name\" \"A\"},{}]," + outs,
+    "\"buses\":[{\"name\":[1}],{}]," + outs,
+    "\"buses\":[{},{}}," + outs,
+    "\"buses\":[abc,{}]," + outs,
+    "\"buses\":[{},{}]]," + outs,
+    "\"buses\" [" + inputs("A") + "]," + outs,
+    "\"buses\":[" + inputs("A") + "] " + outs,
+    "\"buses\":[" + inputs("\\u0041") + "]," + outs,
+    "\"buses\":[{},/]," + outs,
+    "\"buses\":[{},{}]," + outs + ",",
+    "\"buses\":[{},{}]," + outs + ",\"x\":@",
+    "\"buses\":[{},7,tru]," + outs,
+  };
+  for (const std::string& text : broken)
+    assert(loadText(m, text) == kJson);
+  // ... and a file cut off at any place
+  const std::string whole = presetText(buses + ",/* ] */\"x\":[\"\\\"\",'y']," + outs);
+  assert(m.loadPreset(whole).empty());
+  m.loadDefaults();
+  for (size_t n = 1; n < whole.size(); n++)
+    assert(m.loadPreset(whole.substr(0, n)) == kJson);
+  assert(m.savePreset() == before);
+}
+
 // The page shows Input 3/4 as "Input 1.1"/"Input 2.1" (their default names) and without Source, mute and gain.
 static void filterOnlyInputsReportTheInputTheyFollow()
 {
@@ -3296,6 +3434,9 @@ int main()
   importWithABadAddOnConfigIsRejectedWithoutChangingState();
   parsingAPresetFileLeavesTheModelAlone();
   largestPresetLoadsAndABloatedFileIsRejected();
+  presetFileInAnyNotationLoads();
+  lastValueOfARepeatedChannelListWins();
+  errorsInAPresetFileAreReportedInOrder();
   fullFilterRowsOfHighPassesAreStoredAndReportedCompletely();
   printf("all tests passed\n");
   return 0;

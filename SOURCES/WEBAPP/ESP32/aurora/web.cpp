@@ -1913,10 +1913,19 @@ static AsyncWebServerResponse* beginTextResponse( AsyncWebServerRequest* request
   });
 }
 
-/*! Answers 200 with `text`, see beginTextResponse(). */
+/*! Answers 503 for a text there was no memory to build. */
+static void sendOutOfMemory( AsyncWebServerRequest* request )
+{
+  request->send( 503, "text/plain", "not enough memory" );
+}
+
+/*! Answers 200 with `text`, see beginTextResponse(); 503 if it is empty (out of memory). */
 static void sendText( AsyncWebServerRequest* request, const char* type, std::string&& text )
 {
-  request->send( beginTextResponse( request, type, std::move( text ) ) );
+  if( text.empty() )
+    sendOutOfMemory( request );
+  else
+    request->send( beginTextResponse( request, type, std::move( text ) ) );
 }
 
 //==============================================================================
@@ -2037,7 +2046,15 @@ void setupWebserver (void)
       // in place: no copy of the up to 32 KB body (bodyChunk() NUL-terminated it)
       const MatrixEditResult edit = matrixImport( body, request->getParam( "preset" )->value().toInt() );
       if( edit.ok() )
-        sendText( request, "application/json", matrixState() );
+      {
+        free( body );  // the Preset is applied: make room for the state
+        request->_tempObject = NULL;
+        std::string state = matrixState();
+        if( state.empty() )  // unlike the other edits this one stays: say so
+          request->send( 503, "text/plain", "the Preset is imported, but there is not enough memory to show it; reload the page" );
+        else
+          sendText( request, "application/json", std::move( state ) );
+      }
       else
         request->send( matrixEditHttpStatus( edit.status ), "text/plain", edit.reason.c_str() );
       logHeap( "POST /matrix/import" );
@@ -2161,7 +2178,13 @@ void setupWebserver (void)
     Serial.println( "/preset.param" );
     if( isMatrixPlugin() )  // Export: the live Preset, with changes Autosave has not stored yet
     {
-      AsyncWebServerResponse* response = beginTextResponse( request, "application/json", matrixPresetJson() );
+      std::string preset = matrixPresetJson();
+      if( preset.empty() )
+      {
+        sendOutOfMemory( request );
+        return;
+      }
+      AsyncWebServerResponse* response = beginTextResponse( request, "application/json", std::move( preset ) );
       response->addHeader( "Content-Disposition", "attachment; filename=\"preset-" + String( (char)( 'A' + currentPreset ) ) + ".json\"" );
       request->send( response );
       return;

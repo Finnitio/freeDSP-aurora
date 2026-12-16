@@ -39,9 +39,9 @@ void matrixLoadPreset( void );
 bool matrixBeginPresetSwitch( void );
 void matrixEndPresetSwitch( void );
 
-/*! Applies a live edit and returns whether it was accepted, a bad request or a
- *  conflict (Preset switch in progress or stale "preset"); on success state is the
- *  new state. The DSP writes are queued for the I2C worker, so this is safe in a
+/*! Applies a live edit and returns whether it was accepted, a bad request, a
+ *  conflict (Preset switch in progress or stale "preset") or busy (the worker queue is
+ *  full or out of memory; nothing has changed); on success state is the new state. The DSP writes are queued for the I2C worker, so this is safe in a
  *  web handler. */
 MatrixEditResult matrixApply( JsonObject patch, std::string& state );
 
@@ -65,7 +65,8 @@ MatrixEditResult matrixClear( int preset, std::string& state );
 MatrixEditResult matrixImportFilterFile( const char* ch, int idx, int preset, const char* text, size_t len,
                                          std::vector<std::string>& errors, std::string& state );
 
-/*! Export: the active Preset as a Preset file, including changes Autosave has not stored yet. */
+/*! Export: the active Preset as a Preset file, including changes Autosave has not stored yet;
+ *  "" when out of memory. */
 std::string matrixPresetJson( void );
 
 /*! Add-on B (SPDIF mux) config change from POST /addoncfg: a live edit like matrixApply()
@@ -73,6 +74,7 @@ std::string matrixPresetJson( void );
  *  mute), autosaved with the active Preset to /addoncfg.00N. Safe in a web handler. */
 MatrixEditResult matrixSetAddOn( uint8_t addr, uint8_t reg, uint8_t data );
 
+/*! The matrix state for the page; "" when out of memory. */
 std::string matrixState( void );
 
 /*! Preset name of slot `preset` (0-based, "" = none): the active Preset's from the model
