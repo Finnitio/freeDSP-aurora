@@ -280,11 +280,12 @@ function drawPresets(cur){  // during a Preset test no slot is marked: the row i
 // are dropped rather than sent to the new Preset. Settles once that is over (the Preset test chains on it).
 var switching=false;
 function editsBlocked(){return switching||ab||lost;}  // ab: no edit during a Preset test
-function preset(p){
+// dip: a Preset test label; the DSP dips every audible Output the same, even for the Preset playing.
+function preset(p,dip){
   if(switching)return Promise.resolve();
   switching=true;
   say("Switching preset...");
-  return ask("/preset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pre:p})},ASK_LONG_MS)
+  return ask("/preset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(dip?{pre:p,dip:true}:{pre:p})},ASK_LONG_MS)
    .then(function(r){return r.text().then(function(t){if(!r.ok)throw new Error(t||"Preset switch failed");});})
    .then(waitIdle).then(function(){say("");},function(e){say(lost?"Preset switch: no answer from the DSP":e.message);})
    .then(function(){if(!lost)return load();}).then(function(){switching=false;});  // lost: Retry reloads
@@ -736,12 +737,13 @@ function abDraw(){
     return "<button class='"+(i==ab.cur?"on":"")+"' onclick='abPick("+i+")'>"+(i+1)+"</button>";}).join("");
   abEl("tvote").disabled=ab.cur<0;
 }
-// A label plays the Preset behind it through the normal switch; it is current only once that has loaded.
+// A label plays the Preset behind it through the normal switch with the dip, so the label of the Preset
+// already playing sounds like any other; it is current only once that has loaded.
 function abPick(i){
   if(!ab||ab.end||switching)return;
   var t=ab,r=t.votes.length,p=t.pre[t.order[i]];
   t.cur=-1;abDraw();
-  t.sw=preset(p).then(function(){if(!t.end&&t.votes.length==r&&activePreset==p){t.cur=i;abDraw();}});
+  t.sw=preset(p,true).then(function(){if(!t.end&&t.votes.length==r&&activePreset==p){t.cur=i;abDraw();}});
 }
 function abVote(){
   if(!ab||ab.end||ab.cur<0||switching)return;

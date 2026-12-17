@@ -1633,6 +1633,7 @@ async function presetTestTests() {
   context.abResult = (pre, votes) => ended.push({ pre: Array.from(pre), votes: Array.from(votes), at: sent.length });
   const settle = async () => { for (let i = 0; i < 20; i++) await flush(); };
   const switches = () => sent.filter((x) => x.url == "/preset").map((x) => x.body.pre);
+  const dips = () => sent.filter((x) => x.url == "/preset").map((x) => x.body.dip === true);
   // Clicks every label of the current Round and returns the Preset slot behind each.
   const reveal = async () => {
     const behind = [];
@@ -1640,6 +1641,7 @@ async function presetTestTests() {
       sent.length = 0;
       click("tlabels", b.text);
       await settle();
+      assert.deepStrictEqual(dips(), [true], "a label switch asks for the dip, even to the Preset playing");
       behind.push(switches()[0]);
     }
     return behind;
@@ -1694,6 +1696,7 @@ async function presetTestTests() {
   sent.length = 0;
   await vote(3, behind);
   assert.deepStrictEqual(switches(), [3, 1], "the original Preset is switched back after the last Vote");
+  assert.deepStrictEqual(dips(), [true, false], "the switch back needs no dip");
   assert.strictEqual(context.activePreset, 1);
   assert.strictEqual(element("abt").style.display, "none", "the overlay is gone after the test");
   assert.deepStrictEqual(buttons("presets").filter((b) => b.on).map((b) => b.text), ["B"],

@@ -940,6 +940,8 @@ class Handler(BaseHTTPRequestHandler):
                 p = doc.get('pre')
                 if not is_int(p) or not 0 <= p < NUMPRESETS:
                     return self.send(400, 'bad preset')
+                if 'dip' in doc and not isinstance(doc['dip'], bool):  # a Preset test label; no audio here
+                    return self.send(400, 'dip must be true or false')
                 m.switch_preset(p)
                 return self.send(200)
             if path == '/mvol':

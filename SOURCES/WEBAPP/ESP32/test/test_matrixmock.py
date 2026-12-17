@@ -307,6 +307,14 @@ def test_preset_switch_keeps_edits(url):
     assert json.loads(call(url, '/preset')[1])['used'][2] is True
 
 
+def test_preset_switch_takes_the_dip_of_a_preset_test_label(url):
+    assert call(url, '/preset', {'pre': 0, 'dip': True})[0] == 200  # the Preset already playing
+    assert call(url, '/preset', {'pre': 2, 'dip': True})[0] == 200
+    assert state(url)['preset'] == 2
+    assert call(url, '/preset', {'pre': 0, 'dip': 'yes'}) == (400, 'dip must be true or false')
+    assert state(url)['preset'] == 2
+
+
 def test_preset_export_imports_back(url):
     exported = call(url, '/preset.param')[1]
     call(url, '/preset', {'pre': 3})
