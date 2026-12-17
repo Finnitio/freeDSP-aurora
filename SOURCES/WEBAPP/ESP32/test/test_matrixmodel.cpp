@@ -2482,6 +2482,27 @@ static void dipSwitchToAnotherPresetHasTheSameShape()
   assert(port.log == want);
 }
 
+// A dip with a changed Bus: the Outputs ramp down first and up first, so the start and
+// end of their silence do not move with the number of Buses in the difference.
+static void dipSwitchRampsTheOutputsBeforeTheBuses()
+{
+  OrderPort port;
+  MatrixModel m(port, 2, 8, 2);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"mute\":false,\"gain\":-6}").empty());
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":4,\"mute\":false}").empty());
+  const std::string next = presetWith(m, 2, "{\"ch\":\"bus\",\"idx\":0,\"source\":131075}");
+  port.log.clear();
+  assert(m.switchPreset(next, NULL, true).empty());
+  const std::vector<std::string> want = {
+    "h", "g out 1 0.0000", "g out 4 0.0000", "g bus 0 0.0000", waitLine(),
+    "s 0 131075",
+    holdLine(),
+    "g out 1 0.5012", "g out 4 1.0000", "g bus 0 1.0000" };
+  if (port.log != want)
+    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
+  assert(port.log == want);
+}
+
 // The Baseline (a slot without a file) dips like any Preset; with every Output muted
 // nothing ramps, but the wait and the hold stay.
 static void dipSwitchToDefaultsDipsToo()
@@ -3497,6 +3518,7 @@ int main()
   switchToDefaultsTakesTheSharedRamp();
   dipSwitchToTheSamePresetDipsEveryAudibleOutput();
   dipSwitchToAnotherPresetHasTheSameShape();
+  dipSwitchRampsTheOutputsBeforeTheBuses();
   dipSwitchToDefaultsDipsToo();
   importReplacesTheActivePresetThroughTheSharedRampAndIsAutosaved();
   invalidImportIsRejectedWithoutChangingState();

@@ -804,8 +804,12 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
       marked[n] = true;
     port_.startHold();
   }
-  for( int n = 0; n < nbus_ + nout_; n++ )
+  const int total = nbus_ + nout_;
+  // dip: the ramps take the Outputs first, so their silence starts and ends whatever Buses differ
+  const int first = dip ? nbus_ : 0;
+  for( int k = 0; k < total; k++ )
   {
+    const int n = ( k + first ) % total;
     const ChannelDiff d = diffAt( before, n );
     if( shared && marked[n] && linear( d.was ) != 0.0 )
     {
@@ -834,8 +838,9 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
   if( dip )
     port_.endHold( MATRIX_DIP_MS );
   MatrixRampSet set;
-  for( int n = 0; n < nbus_ + nout_; n++ )
+  for( int k = 0; k < total; k++ )
   {
+    const int n = ( k + first ) % total;
     if( !marked[n] )
       continue;
     const ChannelDiff d = diffAt( before, n );
