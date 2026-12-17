@@ -662,7 +662,7 @@ void MatrixModel::saveUndo( void )
 
 void MatrixModel::loadDefaults( MatrixRampSet* ramp )
 {
-  resetTo( ramp, false );
+  resetTo( DiffWrite::plain( ramp ) );
 }
 
 void MatrixModel::writeBaseline( void )
@@ -675,10 +675,10 @@ void MatrixModel::writeBaseline( void )
 
 void MatrixModel::switchToDefaults( const MatrixAddOn* addOn, bool dip )
 {
-  resetTo( NULL, true, addOn, dip );
+  resetTo( DiffWrite::sharedRamp( addOn, dip ) );
 }
 
-void MatrixModel::resetTo( MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn, bool dip )
+void MatrixModel::resetTo( const DiffWrite& how )
 {
   Snapshot before;
   snapshot( before );
@@ -686,7 +686,7 @@ void MatrixModel::resetTo( MatrixRampSet* ramp, bool shared, const MatrixAddOn* 
   reset();
   undo_.valid = false;
   dirty_ = false;
-  writeDiff( before, spdifBefore, ramp, shared, addOn, dip );
+  writeDiff( before, spdifBefore, how );
 }
 
 double MatrixModel::linear( const Channel& c ) const
@@ -785,20 +785,19 @@ void MatrixModel::writeChanges( const Snapshot& before )
 
 /*! Preset load: writes every block that differs from the snapshot. The Channels of
  *  rampChannels() form the ramp set; their gain write (if it differs) comes last, so a
- *  ramp around these writes ends with it. shared: the
+ *  ramp around these writes ends with it; how.ramp receives the set. how.shared: the
  *  Preset switch's shared ramp around the difference: every marked Channel that was
  *  audible goes down to 0 first, one wait, the difference, then every marked Channel
- *  that is audible after the load goes up to its gain. dip (shared only): every Output
- *  channel is marked too, the wait always comes, and the silence is held for MATRIX_DIP_MS
- *  before the ramp up. */
-void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, MatrixRampSet* ramp, bool shared,
-                             const MatrixAddOn* addOn, bool dip )
+ *  that is audible after the load goes up to its gain. how.dip (shared only): every
+ *  Output channel is marked too, the wait always comes, and the hold from before the
+ *  ramp down to the ramp up lasts MATRIX_DIP_MS in all (ramp down + wait + difference);
+ *  both ramps take the Outputs before the Buses. */
+void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, const DiffWrite& how )
 {
   bool marked[MATRIX_MAX_BUS + MATRIX_MAX_OUT];
-  dip = dip && shared;
-  bool anyDown = dip;
+  bool anyDown = how.dip;
   rampChannels( before, marked );
-  if( dip )
+  if( how.dip )
   {
     for( int n = nbus_; n < nbus_ + nout_; n++ )
       marked[n] = true;
@@ -806,12 +805,12 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
   }
   const int total = nbus_ + nout_;
   // dip: the ramps take the Outputs first, so their silence starts and ends whatever Buses differ
-  const int first = dip ? nbus_ : 0;
+  const int first = how.dip ? nbus_ : 0;
   for( int k = 0; k < total; k++ )
   {
     const int n = ( k + first ) % total;
     const ChannelDiff d = diffAt( before, n );
-    if( shared && marked[n] && linear( d.was ) != 0.0 )
+    if( how.shared && marked[n] && linear( d.was ) != 0.0 )
     {
       port_.writeGain( d.kind, d.idx, 0.0 );
       anyDown = true;
@@ -820,7 +819,7 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
   if( anyDown )
     port_.waitMs( MATRIX_RAMP_MS );
 
-  for( int n = 0; n < nbus_ + nout_; n++ )
+  for( int n = 0; n < total; n++ )
   {
     const ChannelDiff d = diffAt( before, n );
     if( !marked[n] && !filterOnly( d.kind, d.idx ) && linear( d.now ) != linear( d.was ) )
@@ -830,12 +829,12 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
   }
   if( spdif_ != spdifBefore )
     port_.writeSpdifOut( spdif_, spdif_ + 1 );
-  if( addOn && addOn->set && *addOn != addOn_ )
+  if( how.addOn && how.addOn->set && *how.addOn != addOn_ )
   {
-    addOn_ = *addOn;
+    addOn_ = *how.addOn;
     port_.writeAddOn( addOn_ );
   }
-  if( dip )
+  if( how.dip )
     port_.endHold( MATRIX_DIP_MS );
   MatrixRampSet set;
   for( int k = 0; k < total; k++ )
@@ -847,11 +846,11 @@ void MatrixModel::writeDiff( const Snapshot& before, uint32_t spdifBefore, Matri
     const double gain = linear( d.now );
     set.push_back( { d.kind, d.idx, gain } );
     // shared: the ramp down already left a now-silent Channel at 0; plain: only a changed gain
-    if( shared ? gain != 0.0 : gain != linear( d.was ) )
+    if( how.shared ? gain != 0.0 : gain != linear( d.was ) )
       port_.writeGain( d.kind, d.idx, gain );
   }
-  if( ramp )
-    ramp->swap( set );
+  if( how.ramp )
+    how.ramp->swap( set );
 }
 
 void MatrixModel::snapshot( Snapshot& s ) const
@@ -1830,17 +1829,17 @@ std::string MatrixModel::readChannel( JsonObject o, MatrixChannelKind kind, int 
 
 std::string MatrixModel::loadPreset( const std::string& json, MatrixRampSet* ramp )
 {
-  return load( json, ramp, false );
+  return load( json, DiffWrite::plain( ramp ) );
 }
 
-std::string MatrixModel::switchPreset( const std::string& json, const MatrixAddOn* addOn, bool dip )
+std::string MatrixModel::switchPreset( const std::string& json, const MatrixAddOn* addOn )
 {
-  return load( json, NULL, true, addOn, dip );
+  return load( json, DiffWrite::sharedRamp( addOn ) );
 }
 
 void MatrixModel::switchPreset( const ParsedPreset& file, const MatrixAddOn* addOn, bool dip )
 {
-  applyParsed( file, NULL, true, addOn, dip );
+  applyParsed( file, DiffWrite::sharedRamp( addOn, dip ) );
 }
 
 MatrixEditResult MatrixModel::importPreset( const std::string& json, int preset, uint32_t nowMs )
@@ -1861,7 +1860,7 @@ MatrixEditResult MatrixModel::importPreset( const ParsedPreset& file, int preset
   if( presetSwitching_ )
     return { MATRIX_EDIT_CONFLICT, "preset switch in progress" };
   saveUndo();
-  applyParsed( file, NULL, true, &file.addOn );
+  applyParsed( file, DiffWrite::sharedRamp( &file.addOn ) );
   for( MatrixChannelKind side : { MATRIX_BUS, MATRIX_OUT } )
     numberDuplicates( side, -1 );
   undo_.valid = true;  // applyParsed() dropped it; the snapshot from before the import still holds
@@ -1877,15 +1876,14 @@ MatrixEditResult MatrixModel::clearPreset( int preset, uint32_t nowMs )
   if( presetSwitching_ )
     return { MATRIX_EDIT_CONFLICT, "preset switch in progress" };
   saveUndo();
-  resetTo( NULL, true );
+  resetTo( DiffWrite::sharedRamp( NULL ) );
   undo_.valid = true;  // resetTo() dropped it; the snapshot from before the Clear still holds
   dirty_ = true;
   lastChange_ = nowMs;
   return { MATRIX_EDIT_OK, "" };
 }
 
-std::string MatrixModel::load( const std::string& json, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn,
-                               bool dip )
+std::string MatrixModel::load( const std::string& json, const DiffWrite& how )
 {
   std::vector<char> buf( json.begin(), json.end() );
   buf.push_back( '\0' );
@@ -1893,7 +1891,7 @@ std::string MatrixModel::load( const std::string& json, MatrixRampSet* ramp, boo
   const std::string err = parsePreset( buf.data(), p );
   if( !err.empty() )
     return err;
-  applyParsed( p, ramp, shared, addOn, dip );
+  applyParsed( p, how );
   return "";
 }
 
@@ -2039,8 +2037,7 @@ std::string MatrixModel::parsePreset( char* json, ParsedPreset& out ) const
   return lists[MATRIX_BUS].reason.empty() ? lists[MATRIX_OUT].reason : lists[MATRIX_BUS].reason;
 }
 
-void MatrixModel::applyParsed( const ParsedPreset& p, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn,
-                               bool dip )
+void MatrixModel::applyParsed( const ParsedPreset& p, const DiffWrite& how )
 {
   Snapshot before;
   snapshot( before );
@@ -2053,7 +2050,7 @@ void MatrixModel::applyParsed( const ParsedPreset& p, MatrixRampSet* ramp, bool 
   name_ = p.name;
   undo_.valid = false;
   dirty_ = false;
-  writeDiff( before, spdifBefore, ramp, shared, addOn, dip );
+  writeDiff( before, spdifBefore, how );
 }
 
 //==============================================================================

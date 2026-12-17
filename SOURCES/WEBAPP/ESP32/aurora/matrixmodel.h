@@ -53,8 +53,8 @@ struct MatrixPort
   virtual void writeSpdifOut( uint32_t left, uint32_t right ) = 0;
   /*! Pauses the write sequence, e.g. until a gain ramp has finished. */
   virtual void waitMs( int ms ) = 0;
-  /*! Start of a dip's silence; endHold( ms ) pauses until ms have passed since it, so the
-   *  silence lasts the same whatever was written in between. */
+  /*! Start of a dip, before its ramp down; endHold( ms ) pauses until ms have passed since
+   *  it, so ramp down, wait and difference take the same ms whatever was written. */
   virtual void startHold( void ) = 0;
   virtual void endHold( int ms ) = 0;
   /*! One biquad of a Channel (stage 0 = first). a[3], b[3] as made by the
@@ -77,7 +77,7 @@ struct MatrixCoef
 #define MATRIX_MAX_DELAY_SAMPLES 1920  // 40 ms at 48 kHz
 #define MATRIX_SAVE_DELAY_MS 2000
 #define MATRIX_RAMP_MS 20  // gain slew to settle before a route/Source switch or a biquad write
-#define MATRIX_DIP_MS 250  // silence of a dip switch; must exceed the slowest full-Preset difference write
+#define MATRIX_DIP_MS 250  // a dip's hold: ramp down + wait + difference; must exceed the slowest full-Preset write
 
 /*! The aspects a Link shares (GLOSSARY: Link), in the order of the Links page's columns.
  *  Which of them a side offers, and which cells exist, is decided by the model. */
@@ -247,12 +247,14 @@ public:
    *  on failure nothing is written and the model is untouched.
    *  addOn: the new Preset's Add-on B config; written (between the difference and the
    *  ramp up) only if it differs from the current one. NULL or not set: keep the current one.
-   *  dip (Preset test label, ADR 0003): every Output channel joins the ramp set, so every
-   *  audible Output dips even when the difference is empty, and the silence is held for
-   *  MATRIX_DIP_MS: startHold(), ramp down, waitMs( MATRIX_RAMP_MS ), the difference,
-   *  endHold( MATRIX_DIP_MS ), ramp up. The listener cannot tell the Preset already
-   *  playing from another one. */
-  std::string switchPreset( const std::string& json, const MatrixAddOn* addOn = NULL, bool dip = false );
+   *  dip (Preset test label, ADR 0003; only the ParsedPreset switch and switchToDefaults()):
+   *  every Output channel joins the ramp set, so every audible Output dips even when the
+   *  difference is empty: startHold(), ramp down (Outputs first), waitMs( MATRIX_RAMP_MS ),
+   *  the difference, endHold( MATRIX_DIP_MS ), ramp up (Outputs first). The hold starts
+   *  before the ramp down, so MATRIX_DIP_MS is the fixed total of ramp down, wait and
+   *  difference; the silence itself is that minus the ramp down. The listener cannot tell
+   *  the Preset already playing from another one. */
+  std::string switchPreset( const std::string& json, const MatrixAddOn* addOn = NULL );
   struct ParsedPreset;
   /*! The same with a file checked by parsePreset() (the file's own Add-on B config is
    *  ignored here: a switch takes it from addOn). */
@@ -392,12 +394,24 @@ private:
   void snapshot( Snapshot& s ) const;
   void rampChannels( const Snapshot& before, bool marked[] ) const;
   void writeChanges( const Snapshot& before );
-  void writeDiff( const Snapshot& before, uint32_t spdifBefore, MatrixRampSet* ramp, bool shared,
-                  const MatrixAddOn* addOn = NULL, bool dip = false );
-  std::string load( const std::string& json, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn = NULL,
-                    bool dip = false );
-  void applyParsed( const ParsedPreset& p, MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn,
-                    bool dip = false );
+  /*! How writeDiff() writes: plain (a load; the ramp set goes to ramp, may be NULL) or
+   *  inside the shared ramp of a Preset switch (addOn and dip as for switchPreset()). */
+  struct DiffWrite
+  {
+    MatrixRampSet* ramp;
+    bool shared;
+    const MatrixAddOn* addOn;
+    bool dip;
+    static DiffWrite plain( MatrixRampSet* ramp ) { DiffWrite w = { ramp, false, NULL, false }; return w; }
+    static DiffWrite sharedRamp( const MatrixAddOn* addOn, bool dip = false )
+    {
+      DiffWrite w = { NULL, true, addOn, dip };
+      return w;
+    }
+  };
+  void writeDiff( const Snapshot& before, uint32_t spdifBefore, const DiffWrite& how );
+  std::string load( const std::string& json, const DiffWrite& how );
+  void applyParsed( const ParsedPreset& p, const DiffWrite& how );
   /*! A Channel list of a Preset file: its length and the reason of its first bad Channel ("" = none). */
   struct ChannelListResult
   {
@@ -406,7 +420,7 @@ private:
   };
   std::string splitPreset( char* json, ParsedPreset& out, ChannelListResult lists[] ) const;
   std::string parseChannels( JsonScan& scan, MatrixChannelKind side, JsonDocument& doc, ParsedPreset& out, ChannelListResult& list ) const;
-  void resetTo( MatrixRampSet* ramp, bool shared, const MatrixAddOn* addOn = NULL, bool dip = false );
+  void resetTo( const DiffWrite& how );
   /*! after >= 0: a filter-only Input channel following Input after + 1; it has no Source, mute or gain. */
   void putChannel( JsonObject o, const Channel& c, const char* selKey, bool withLimits, int after = -1 ) const;
   std::string readChannel( JsonObject o, MatrixChannelKind kind, int idx, Channel& c ) const;

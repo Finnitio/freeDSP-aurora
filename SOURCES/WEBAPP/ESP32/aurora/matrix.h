@@ -31,9 +31,10 @@ void matrixWriteBaseline( void );
  *  no DAC mute, no legacy parameter upload. Saves unsaved changes of the previously
  *  active Preset first. Runs on the I2C worker (or in setup()); the DSP writes
  *  happen right away. A switch calls it through applyPresetSwitch().
- *  dip: a Preset test label switch; every audible Output dips for MATRIX_DIP_MS, even when
- *  the Preset is already active (MatrixModel::switchPreset). */
-void matrixLoadPreset( bool dip = false );
+ *  dip: a Preset test label switch; every audible Output dips, even when the Preset is
+ *  already active, and ramp down, wait and difference take MATRIX_DIP_MS in all
+ *  (MatrixModel::switchPreset). */
+void matrixLoadPreset( bool dip );
 
 /*! Closes/reopens the live-edit gate around a Preset switch. Begin must happen
  *  before the switch is queued, so later web edits are rejected instead of

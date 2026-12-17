@@ -666,7 +666,7 @@ void setup()
     // The legacy upload would rewrite the Bus Sources and the SPDIF out behind the
     // model's back; only the (global) master volume is needed from it.
     setMasterVolume();
-    matrixLoadPreset();
+    matrixLoadPreset( false );
   }
   else
     uploadUserParams();

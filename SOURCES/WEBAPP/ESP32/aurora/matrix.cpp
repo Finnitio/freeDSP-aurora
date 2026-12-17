@@ -113,7 +113,7 @@ void execOps( const OpList& ops )
       if( held < op.sel )
         vTaskDelay( pdMS_TO_TICKS( op.sel - held ) );
       else
-        Serial.printf( "[WARN] matrix: dip write took %u ms, longer than the %u ms dip\n", (unsigned)held, (unsigned)op.sel );
+        Serial.printf( "[WARN] matrix: dip write took %u ms, longer than the %u ms hold\n", (unsigned)held, (unsigned)op.sel );
     }
     else if( op.type == OP_POLARITY )
       writeWord( matrixMeta.outpol[op.idx], op.sel );

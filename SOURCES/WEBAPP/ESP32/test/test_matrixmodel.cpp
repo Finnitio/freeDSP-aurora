@@ -2320,9 +2320,24 @@ struct OrderPort : MatrixPort
   void writeAddOn(const MatrixAddOn& cfg) override { add("a %02x %02x %02x", cfg.addr, cfg.reg, cfg.data); }
 };
 
-static std::vector<std::string> lines(std::initializer_list<const char*> l)
+static std::vector<std::string> lines(std::initializer_list<std::string> l)
 {
   return std::vector<std::string>(l.begin(), l.end());
+}
+
+static std::string waitLine(void)
+{
+  char buf[16];
+  snprintf(buf, sizeof(buf), "w %d", MATRIX_RAMP_MS);
+  return buf;
+}
+
+// Prints the log on a mismatch, so a failing order test shows what was written.
+static void assertLog(const OrderPort& port, const std::vector<std::string>& want)
+{
+  if (port.log != want)
+    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
+  assert(port.log == want);
 }
 
 static void presetSwitchRampsDownWritesTheDifferenceAndRampsUp()
@@ -2343,15 +2358,11 @@ static void presetSwitchRampsDownWritesTheDifferenceAndRampsUp()
   }
   port.log.clear();
   assert(m.switchPreset(next).empty());
-  char wait[16];
-  snprintf(wait, sizeof(wait), "w %d", MATRIX_RAMP_MS);
   const std::vector<std::string> want = lines({
-    "g out 1 0.0000", "g out 4 0.0000", wait,  // ramp down every marked Channel once
+    "g out 1 0.0000", "g out 4 0.0000", waitLine(),  // ramp down every marked Channel once
     "b out 1 0", "p 2 1", "r 4 1",             // the difference, in Channel order
     "g out 1 0.5012", "g out 4 1.0000" });     // ramp up to the loaded gains
-  if (port.log != want)
-    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
-  assert(port.log == want);
+  assertLog(port, want);
 }
 
 // Mute, gain, delay, polarity and SPDIF differences alone: written without ramp or wait.
@@ -2389,9 +2400,7 @@ static void presetSwitchRampsOnlyAudibleChannels()
   }
   port.log.clear();
   assert(m.switchPreset(next).empty());
-  char wait[16];
-  snprintf(wait, sizeof(wait), "w %d", MATRIX_RAMP_MS);
-  assert(port.log == lines({ "g out 3 0.0000", wait, "r 0 1", "r 3 1", "r 5 1", "g out 0 1.0000" }));
+  assert(port.log == lines({ "g out 3 0.0000", waitLine(), "r 0 1", "r 3 1", "r 5 1", "g out 0 1.0000" }));
 
   // only silent Channels marked: no ramp down, no wait
   port.log.clear();
@@ -2420,9 +2429,7 @@ static void switchToDefaultsTakesTheSharedRamp()
   assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"mute\":false,\"gain\":-6}").empty());
   port.log.clear();
   m.switchToDefaults();
-  char wait[16];
-  snprintf(wait, sizeof(wait), "w %d", MATRIX_RAMP_MS);
-  assert(port.log == lines({ "g bus 0 0.0000", wait, "s 0 0", "g out 1 0.0000", "g bus 0 1.0000" }));
+  assert(port.log == lines({ "g bus 0 0.0000", waitLine(), "s 0 0", "g out 1 0.0000", "g bus 0 1.0000" }));
   assert(!m.dirty());
   port.log.clear();
   m.switchToDefaults();
@@ -2430,18 +2437,21 @@ static void switchToDefaultsTakesTheSharedRamp()
 }
 
 // Ticket 06: a dip switch (Preset test label) dips every audible Output channel the same,
-// whether the Preset differs or not, and holds the silence for MATRIX_DIP_MS.
-static std::string waitLine(void)
-{
-  char buf[16];
-  snprintf(buf, sizeof(buf), "w %d", MATRIX_RAMP_MS);
-  return buf;
-}
+// whether the Preset differs or not; ramp down, wait and difference take MATRIX_DIP_MS in all.
 static std::string holdLine(void)
 {
   char buf[16];
   snprintf(buf, sizeof(buf), "e %d", MATRIX_DIP_MS);
   return buf;
+}
+// The firmware's dip path: a file checked by parsePreset(), switched with dip.
+static void dipSwitch(MatrixModel& m, const std::string& json)
+{
+  std::vector<char> buf(json.begin(), json.end());
+  buf.push_back('\0');
+  MatrixModel::ParsedPreset file;
+  assert(m.parsePreset(buf.data(), file).empty());
+  m.switchPreset(file, NULL, true);
 }
 
 static void dipSwitchToTheSamePresetDipsEveryAudibleOutput()
@@ -2452,14 +2462,12 @@ static void dipSwitchToTheSamePresetDipsEveryAudibleOutput()
   assert(patch(m, "{\"ch\":\"out\",\"idx\":4,\"mute\":false}").empty());
   const std::string same = m.savePreset();
   port.log.clear();
-  assert(m.switchPreset(same, NULL, true).empty());
+  dipSwitch(m, same);
   const std::vector<std::string> want = {
     "h", "g out 1 0.0000", "g out 4 0.0000", waitLine(),  // every audible Output down, empty difference
     holdLine(),                                            // the silence lasts MATRIX_DIP_MS in all
     "g out 1 0.5012", "g out 4 1.0000" };
-  if (port.log != want)
-    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
-  assert(port.log == want);
+  assertLog(port, want);
 }
 
 static void dipSwitchToAnotherPresetHasTheSameShape()
@@ -2471,15 +2479,13 @@ static void dipSwitchToAnotherPresetHasTheSameShape()
   // Output 2: one more PEQ and polarity; Output 5: no difference, dips all the same
   const std::string next = presetWith(m, 2, "{\"ch\":\"out\",\"idx\":1,\"slot\":{\"op\":\"add\",\"freq\":1000,\"gain\":6},\"polarity\":true}");
   port.log.clear();
-  assert(m.switchPreset(next, NULL, true).empty());
+  dipSwitch(m, next);
   const std::vector<std::string> want = {
     "h", "g out 1 0.0000", "g out 4 0.0000", waitLine(),
     "p 1 1", "b out 1 0",                                // the difference inside the hold
     holdLine(),
     "g out 1 0.5012", "g out 4 1.0000" };
-  if (port.log != want)
-    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
-  assert(port.log == want);
+  assertLog(port, want);
 }
 
 // A dip with a changed Bus: the Outputs ramp down first and up first, so the start and
@@ -2492,15 +2498,13 @@ static void dipSwitchRampsTheOutputsBeforeTheBuses()
   assert(patch(m, "{\"ch\":\"out\",\"idx\":4,\"mute\":false}").empty());
   const std::string next = presetWith(m, 2, "{\"ch\":\"bus\",\"idx\":0,\"source\":131075}");
   port.log.clear();
-  assert(m.switchPreset(next, NULL, true).empty());
+  dipSwitch(m, next);
   const std::vector<std::string> want = {
     "h", "g out 1 0.0000", "g out 4 0.0000", "g bus 0 0.0000", waitLine(),
     "s 0 131075",
     holdLine(),
     "g out 1 0.5012", "g out 4 1.0000", "g bus 0 1.0000" };
-  if (port.log != want)
-    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
-  assert(port.log == want);
+  assertLog(port, want);
 }
 
 // The Baseline (a slot without a file) dips like any Preset; with every Output muted
@@ -2530,9 +2534,7 @@ static void importReplacesTheActivePresetThroughTheSharedRampAndIsAutosaved()
   port.log.clear();
   const MatrixEditResult r = m.importPreset(file, 1, 5000);
   assert(r.ok() && r.reason.empty());
-  char wait[16];
-  snprintf(wait, sizeof(wait), "w %d", MATRIX_RAMP_MS);
-  assert(port.log == lines({ "g out 1 0.0000", wait, "b out 1 0", "g out 1 0.5012" }));
+  assert(port.log == lines({ "g out 1 0.0000", waitLine(), "b out 1 0", "g out 1 0.5012" }));
   assert(m.savePreset() == file);
   assert(m.preset() == 1);
   // marked dirty: Autosave stores it once it has settled
@@ -2632,9 +2634,7 @@ static void clearResetsTheActivePresetToTheBaselineAndIsAutosaved()
   assert(m.savePreset() == baseline.savePreset());
   assert(m.preset() == 1 && m.addOn() == mux && m.presetName().empty());
   // the audible Output ramps down, the difference is written, nothing ramps up (Baseline: muted)
-  char wait[16];
-  snprintf(wait, sizeof(wait), "w %d", MATRIX_RAMP_MS);
-  assert(!port.log.empty() && port.log[0] == "g out 1 0.0000" && port.log[1] == wait);
+  assert(!port.log.empty() && port.log[0] == "g out 1 0.0000" && port.log[1] == waitLine());
   assert(m.dirty() && !m.saveDue(6999) && m.saveDue(7000));
 
   m.undo();
@@ -2676,9 +2676,7 @@ static void presetSwitchWritesTheAddOnConfigOnlyWhenItDiffers()
   // different config: exactly one write, between ramp down and ramp up
   const std::string next = presetWith(m, 2, "{\"ch\":\"out\",\"idx\":1,\"route\":1}");
   assert(m.switchPreset(next, &kMuxSpdif2).empty());
-  char wait[16];
-  snprintf(wait, sizeof(wait), "w %d", MATRIX_RAMP_MS);
-  assert(port.log == lines({ "g out 1 0.0000", wait, "r 1 1", "a 40 01 02", "g out 1 1.0000" }));
+  assert(port.log == lines({ "g out 1 0.0000", waitLine(), "r 1 1", "a 40 01 02", "g out 1 1.0000" }));
   assert(m.addOn().data == 0x02);
 
   // a Preset without its own config keeps the current one
@@ -2686,7 +2684,7 @@ static void presetSwitchWritesTheAddOnConfigOnlyWhenItDiffers()
   assert(m.switchPreset(next).empty());
   assert(port.log.empty() && m.addOn().data == 0x02);
   m.switchToDefaults(&kMuxSpdif1);
-  assert(port.log == lines({ "g out 1 0.0000", wait, "r 1 0", "a 40 01 01" }));
+  assert(port.log == lines({ "g out 1 0.0000", waitLine(), "r 1 0", "a 40 01 01" }));
 }
 
 // A mux change is a live edit: written at once, no ramp, autosaved like any other change.
