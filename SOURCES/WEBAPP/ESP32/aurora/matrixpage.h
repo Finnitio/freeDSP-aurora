@@ -34,7 +34,7 @@ button.on{background-color:#802020}
 .file{display:inline-block;box-sizing:border-box;height:30px;line-height:28px;padding:0 10px;border:1px solid #808080;border-radius:2px;color:#fff;text-decoration:none;cursor:pointer}
 .slot{border:1px solid #606060;border-radius:3px;padding:2px 8px;margin:8px 0}
 .lbl{flex:0 0 40px}
-#plot{width:100%;height:200px;background:#101010;border:1px solid #606060}
+#plot{width:100%;height:auto;background:#101010;border:1px solid #606060}
 button.wide{width:100%;height:32px;border-top-width:1px}
 button:disabled{opacity:.4}
 #lsel button{width:72px;height:30px;border-top-width:1px}
@@ -655,15 +655,39 @@ function mag(f){
 function plot(){
   var cv=document.getElementById("plot");
   if(cv.clientWidth&&cv.width!=cv.clientWidth)cv.width=cv.clientWidth;  // draw at the shown width: no stretched labels
-  var g=cv.getContext("2d"),W=cv.width,H=cv.height,R=24;
-  var X=function(f){return W*Math.log(f/20)/Math.log(1000);},Y=function(d){return H/2-H/2*Math.max(-R,Math.min(R,d))/R;};
-  g.clearRect(0,0,W,H);g.strokeStyle="#404040";g.fillStyle="#909090";g.font="11px sans-serif";g.lineWidth=1;
-  [100,1000,10000].forEach(function(f){g.beginPath();g.moveTo(X(f),0);g.lineTo(X(f),H);g.stroke();g.fillText(f>=1000?f/1000+"k":f,X(f)+2,H-2);});
-  [-12,0,12].forEach(function(d){g.beginPath();g.moveTo(0,Y(d));g.lineTo(W,Y(d));g.stroke();g.fillText(d+" dB",2,Y(d)-2);});
+  // 20 Hz - 20 kHz over the width, R dB over the height, 25 dB per decade: the height follows the width.
+  var W=cv.width,R=24,H=Math.round(W/3*R/25),i,f,d,db=[];
+  if(cv.height!=H)cv.height=H;
+  if(cf)for(i=0;i<=240;i++)db[i]=mag(20*Math.pow(1000,i/240));
+  // Top: the curve's maximum rounded up to the next 3 dB line (0 dB without a response yet); the
+  // falling slopes of high- and low-passes below the range do not matter and are cut off.
+  var T=db.length?3*Math.ceil((Math.max.apply(null,db)-0.01)/3):0;
+  if(!isFinite(T))T=0;
+  var g=cv.getContext("2d");
+  var X=function(f){return W*Math.log(f/20)/Math.log(1000);},Y=function(d){return H*(T-Math.max(T-999,Math.min(T+999,d)))/R;};
+  var line=function(x0,y0,x1,y1){g.beginPath();g.moveTo(x0,y0);g.lineTo(x1,y1);g.stroke();};
+  g.clearRect(0,0,W,H);g.lineWidth=1;
+  g.strokeStyle="#282828";  // minor grid: 2-9 x each decade, every 3 dB between the labelled lines
+  [10,100,1000].forEach(function(b){for(var m=2;m<=9;m++)line(X(b*m),0,X(b*m),H);});line(W,0,W,H);
+  for(d=3*Math.floor(T/3);d>=T-R;d-=3)if(d%6)line(0,Y(d),W,Y(d));
+  g.strokeStyle="#404040";g.fillStyle="#909090";g.font="11px sans-serif";
+  [100,1000,10000].forEach(function(f){line(X(f),0,X(f),H);g.fillText(f>=1000?f/1000+"k":f,X(f)+2,H-2);});
+  for(d=6*Math.floor(T/6);d>=T-R;d-=6){var y=Y(d);line(0,y,W,y);g.fillText(d+" dB",2,y-2<11?y+11:y-2);}
   if(!cf)return;
   g.strokeStyle="#60c060";g.lineWidth=2;g.beginPath();
-  for(var i=0;i<=240;i++){var f=20*Math.pow(1000,i/240),y=Y(mag(f));if(i)g.lineTo(X(f),y);else g.moveTo(X(f),y);}
+  var pen=false,px=0,py=0;
+  for(i=0;i<=240;i++){f=20*Math.pow(1000,i/240);var x=X(f);y=Y(db[i]);if(i)pen=clipLine(g,px,py,x,y,H,pen);px=x;py=y;}
   g.stroke();
+}
+// Draws the part of the line (x0,y0)-(x1,y1) between y=0 and y=H: the curve ends at the plot edge
+// instead of running along it. pen: the path already ends at (x0,y0). Returns whether it ends at (x1,y1).
+function clipLine(g,x0,y0,x1,y1,H,pen){
+  var t0=0,t1=1;
+  if(y0==y1){if(y0<0||y0>H)return false;}
+  else{var a=-y0/(y1-y0),b=(H-y0)/(y1-y0);t0=Math.max(0,Math.min(a,b));t1=Math.min(1,Math.max(a,b));if(t0>t1)return false;}
+  if(!pen||t0>0)g.moveTo(x0+(x1-x0)*t0,y0+(y1-y0)*t0);
+  g.lineTo(x0+(x1-x0)*t1,y0+(y1-y0)*t1);
+  return t1==1;
 }
 
 // ---- Preset test statistics: exact multinomial test of the Votes against "all Presets equally liked"

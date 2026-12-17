@@ -140,7 +140,97 @@ async function main() {
   await routeTests();
   await linksPageTests();
   await inputLinksGridTests();
+  plotTests();
+  plotAxisTests();
+  plotGridTests();
   console.log("matrix page tests passed");
+}
+
+// ---- Filter view plot: draws on a canvas that records every stroked line, so the tests read
+// the drawn grid and curve. The response comes from a stand-in mag(f) in dB.
+const CURVE = "#60c060";
+function drawPlot(curve, width) {
+  const lines = [], texts = [];
+  let path = [];
+  const g = {
+    strokeStyle: "", fillStyle: "", font: "", lineWidth: 1,
+    clearRect() {}, save() {}, restore() {},
+    beginPath() { path = []; },
+    moveTo(x, y) { path.push([[x, y]]); },
+    lineTo(x, y) { path[path.length - 1].push([x, y]); },
+    stroke() { path.forEach((p) => lines.push({ style: g.strokeStyle, points: p })); },
+    fillText(t, x, y) { texts.push({ text: t, x, y }); },
+  };
+  const cv = { width: width || 600, height: 200, clientWidth: width || 600, getContext: () => g };
+  const saved = { plot: context.plot, mag: context.mag, cf: context.cf, byId: context.document.getElementById };
+  context.plot = realPlot;
+  context.mag = curve;
+  context.cf = curve ? { fs: 48000, bq: [] } : null;
+  context.document.getElementById = (id) => (id == "plot" ? cv : saved.byId(id));
+  try { context.plot(); } finally { Object.assign(context, { plot: saved.plot, mag: saved.mag, cf: saved.cf }); context.document.getElementById = saved.byId; }
+  return { cv, texts, lines, curve: lines.filter((l) => l.style == CURVE) };
+}
+function plotTests() {
+  // A steep high-pass far below the shown range: the curve ends at the bottom edge, it does not
+  // run along it. A notch that dips below the range and comes back is drawn up to the edge on both sides.
+  const hp = drawPlot((f) => (f < 100 ? -80 : 0));
+  const H = hp.cv.height, pts = hp.curve.flatMap((l) => l.points);
+  assert(pts.length, "the curve is drawn");
+  assert(pts.every(([, y]) => y >= 0 && y <= H), "every curve point lies inside the plot");
+  for (const l of hp.curve)
+    for (let i = 1; i < l.points.length; i++)
+      assert(!(l.points[i - 1][1] == H && l.points[i][1] == H), "no curve segment runs along the bottom edge");
+  const notch = drawPlot((f) => (f > 900 && f < 1100 ? -80 : 0));
+  assert.strictEqual(notch.curve.length, 2, "a notch below the range splits the curve in two");
+  assert.strictEqual(notch.curve[0].points.at(-1)[1], notch.cv.height, "the curve reaches the bottom edge going down");
+  assert.strictEqual(notch.curve[1].points[0][1], notch.cv.height, "and starts there again coming back");
+}
+function plotAxisTests() {
+  const near = (a, b, msg) => assert(Math.abs(a - b) < 1e-6, msg + ": " + a + " vs " + b);
+  const ys = (p) => p.curve.flatMap((l) => l.points.map(([, y]) => y));
+  const labels = (p) => p.texts.map((t) => t.text).filter((t) => / dB$/.test(t));
+  // 25 dB per decade: 3 decades over the width, 24 dB over the height.
+  const flat = drawPlot(() => 4.2);
+  assert.strictEqual(flat.cv.height, 192, "600 px wide: 3 decades of 200 px, 24 dB of 192 px");
+  assert.strictEqual(drawPlot(() => 0, 1568).cv.height, 502, "the height follows the shown width");
+  // The top is the curve's maximum rounded up to the next 3 dB line, the range 24 dB below it.
+  ys(flat).forEach((y) => near(y, 192 * 1.8 / 24, "4.2 dB lies 1.8 dB under the +6 dB top"));
+  assert.deepStrictEqual(labels(flat), ["6 dB", "0 dB", "-6 dB", "-12 dB", "-18 dB"]);
+  ys(drawPlot(() => 3)).forEach((y) => near(y, 0, "a maximum on a 3 dB line is the top"));
+  const neg = drawPlot(() => -7.5);
+  ys(neg).forEach((y) => near(y, 192 * 1.5 / 24, "a negative maximum: the top is -6 dB"));
+  assert.deepStrictEqual(labels(neg), ["-6 dB", "-12 dB", "-18 dB", "-24 dB", "-30 dB"]);
+  const peak = drawPlot((f) => (f > 900 && f < 1100 ? 10 : -3));
+  assert.strictEqual(labels(peak)[0], "12 dB", "the top follows the highest point of the curve");
+  // Labels stay inside the plot, the top one under its line.
+  flat.texts.forEach((t) => assert(t.y > 0 && t.y <= 192, "label " + t.text + " inside the plot"));
+  // No response yet: the default range has 0 dB as its top. The frequency axis stays 20 Hz - 20 kHz.
+  const none = drawPlot(null);
+  assert.deepStrictEqual(labels(none), ["0 dB", "-6 dB", "-12 dB", "-18 dB", "-24 dB"]);
+  const f100 = none.texts.find((t) => t.text === 100);
+  assert(Math.abs(f100.x - 2 - 139.794) < 1e-3, "100 Hz lies log10(5) = 0.699 of 3 decades into 600 px");
+}
+
+// Grid: major lines (labelled) every 6 dB and at 100, 1k, 10k; minor lines (fainter, no label)
+// every 3 dB in between and at 2-9 x each decade.
+function plotGridTests() {
+  const p = drawPlot(() => 4.2), H = p.cv.height, W = p.cv.width;  // top +6 dB, bottom -18 dB
+  const grid = p.lines.filter((l) => l.style != CURVE);
+  const styles = [...new Set(grid.map((l) => l.style))];
+  assert.strictEqual(styles.length, 2, "major and minor lines look different: " + styles);
+  const Hz = (x) => Math.round(20 * Math.pow(1000, x / W));
+  const major = grid.find((l) => l.points[0][0] == l.points[1][0] && Hz(l.points[0][0]) == 100).style;
+  const minor = styles.find((s) => s != major);
+  const at = (style, horizontal) => grid.filter((l) => l.style == style && (l.points[0][1] == l.points[1][1]) == horizontal)
+    .map((l) => (horizontal ? l.points[0][1] : l.points[0][0]));
+  const dB = (y) => Math.round((6 - 24 * y / H) * 1000) / 1000;
+  assert.deepStrictEqual(at(major, true).map(dB), [6, 0, -6, -12, -18]);
+  assert.deepStrictEqual(at(minor, true).map(dB), [3, -3, -9, -15]);
+  assert.deepStrictEqual(at(major, false).map(Hz), [100, 1000, 10000]);
+  assert.deepStrictEqual(at(minor, false).map(Hz),
+    [20, 30, 40, 50, 60, 70, 80, 90, 200, 300, 400, 500, 600, 700, 800, 900,
+     2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 20000]);
+  assert.strictEqual(p.texts.length, 3 + 5, "only the major lines are labelled");
 }
 
 // ---- Naming (GLOSSARY): the page says Input channels and Output channels, never Bus.
