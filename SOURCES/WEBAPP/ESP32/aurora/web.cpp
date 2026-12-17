@@ -37,7 +37,7 @@
 extern Display myDisplay;
 #endif
 extern void updateUI(void);
-extern void applyPresetSwitch( uint8_t preset, bool redraw );
+extern void applyPresetSwitch( uint8_t preset, bool redraw, bool dip );
 extern volatile bool apOpenFallback;
 extern volatile bool apUp;
 extern const char* apPasswordError;
@@ -1261,7 +1261,8 @@ void handlePostPresetJson( JsonObject root )
 
   Serial.println( root["pre"].as<String>() );
 
-  applyPresetSwitch( root["pre"].as<uint8_t>(), true );  // checked by validatePostPresetJson()
+  // checked by validatePostPresetJson(); dip: a Preset test label, see applyPresetSwitch()
+  applyPresetSwitch( root["pre"].as<uint8_t>(), true, root["dip"] | false );
 
   matrixEndPresetSwitch();
 }
@@ -1547,11 +1548,14 @@ static const char* validatePostMasterVolumeJson( JsonObject root )
   return matrix ? "vol must be a number from -120 to 20 dB" : "vol must be a number from -120 to 0 dB";
 }
 
-/*! POST /preset: "pre" is a Preset index 0..MAX_NUM_PRESETS-1. */
+/*! POST /preset: "pre" is a Preset index 0..MAX_NUM_PRESETS-1; optional "dip" (bool) marks a
+ *  Preset test label switch. */
 static const char* validatePostPresetJson( JsonObject root )
 {
   JsonVariant pre = root["pre"];
-  return pre.is<int>() && pre.as<int>() >= 0 && pre.as<int>() < MAX_NUM_PRESETS ? NULL : "pre must be a Preset index 0-3";
+  if( !( pre.is<int>() && pre.as<int>() >= 0 && pre.as<int>() < MAX_NUM_PRESETS ) )
+    return "pre must be a Preset index 0-3";
+  return root.containsKey( "dip" ) && !root["dip"].is<bool>() ? "dip must be true or false" : NULL;
 }
 
 static const char* validatePostWifiConfigJson( JsonObject root )

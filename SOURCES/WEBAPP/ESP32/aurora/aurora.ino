@@ -723,12 +723,14 @@ void setup()
  *  Matrix Plugin: the difference inside one shared gain ramp, no DAC mute and no
  *  legacy parameter upload (ADR 0003). Other Plugins: full upload under the DAC mute.
  *  redraw: update the display here (web); the encoder redraws later from loop(). Other
- *  Plugins redraw before the DAC unmute, as they always did. */
-void applyPresetSwitch( uint8_t preset, bool redraw ) {
+ *  Plugins redraw before the DAC unmute, as they always did.
+ *  dip: Matrix Plugin only, a Preset test label (POST /preset "dip"): every audible Output
+ *  dips the same, whether the Preset differs or not (matrixLoadPreset()). */
+void applyPresetSwitch( uint8_t preset, bool redraw, bool dip ) {
   currentPreset = preset;
   if( isMatrixPlugin() )
   {
-    matrixLoadPreset();  // includes the Add-on B config, written only if it differs
+    matrixLoadPreset( dip );  // includes the Add-on B config, written only if it differs
     if( redraw )
       updateUI();
     logHeap( "Preset load" );
@@ -745,12 +747,12 @@ void applyPresetSwitch( uint8_t preset, bool redraw ) {
 }
 
 void next_preset(void) {
-  applyPresetSwitch( currentPreset + 1 >= MAX_NUM_PRESETS ? 0 : currentPreset + 1, false );
+  applyPresetSwitch( currentPreset + 1 >= MAX_NUM_PRESETS ? 0 : currentPreset + 1, false, false );
   matrixEndPresetSwitch();
 }
 
 void prev_preset(void) {
-  applyPresetSwitch( currentPreset == 0 ? MAX_NUM_PRESETS - 1 : currentPreset - 1, false );
+  applyPresetSwitch( currentPreset == 0 ? MAX_NUM_PRESETS - 1 : currentPreset - 1, false, false );
   matrixEndPresetSwitch();
 }
 

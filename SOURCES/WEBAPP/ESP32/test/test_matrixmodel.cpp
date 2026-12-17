@@ -35,6 +35,8 @@ struct FakePort : MatrixPort
   void writePolarity(int out, bool invert) override { w.push_back({ 'p', MATRIX_OUT, out, invert ? 1.0 : 0.0 }); }
   void writeDelay(int out, int samples) override { w.push_back({ 'd', MATRIX_OUT, out, (double)samples }); }
   void waitMs(int ms) override { record('w', MATRIX_OUT, 0, (double)ms); }
+  void startHold() override {}
+  void endHold(int) override {}
   void writeSpdifOut(uint32_t left, uint32_t right) override { w.push_back({ 'o', MATRIX_OUT, (int)right, (double)left }); }
   void writeAddOn(const MatrixAddOn& cfg) override { w.push_back({ 'a', MATRIX_OUT, 0, (double)cfg.data }); }
   struct Bq
@@ -2311,6 +2313,8 @@ struct OrderPort : MatrixPort
   void writePolarity(int out, bool invert) override { add("p %d %d", out, invert ? 1 : 0); }
   void writeDelay(int out, int samples) override { add("d %d %d", out, samples); }
   void waitMs(int ms) override { add("w %d", ms); }
+  void startHold() override { add("h"); }
+  void endHold(int ms) override { add("e %d", ms); }
   void writeSpdifOut(uint32_t left, uint32_t right) override { add("o %u %u", (unsigned)left, (unsigned)right); }
   void writeBiquad(MatrixChannelKind kind, int idx, int stage, const float*, const float*) override { add("b %s %d %d", k(kind), idx, stage); }
   void writeAddOn(const MatrixAddOn& cfg) override { add("a %02x %02x %02x", cfg.addr, cfg.reg, cfg.data); }
@@ -2423,6 +2427,73 @@ static void switchToDefaultsTakesTheSharedRamp()
   port.log.clear();
   m.switchToDefaults();
   assert(port.log.empty());
+}
+
+// Ticket 06: a dip switch (Preset test label) dips every audible Output channel the same,
+// whether the Preset differs or not, and holds the silence for MATRIX_DIP_MS.
+static std::string waitLine(void)
+{
+  char buf[16];
+  snprintf(buf, sizeof(buf), "w %d", MATRIX_RAMP_MS);
+  return buf;
+}
+static std::string holdLine(void)
+{
+  char buf[16];
+  snprintf(buf, sizeof(buf), "e %d", MATRIX_DIP_MS);
+  return buf;
+}
+
+static void dipSwitchToTheSamePresetDipsEveryAudibleOutput()
+{
+  OrderPort port;
+  MatrixModel m(port, 2, 8, 2);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"mute\":false,\"gain\":-6}").empty());
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":4,\"mute\":false}").empty());
+  const std::string same = m.savePreset();
+  port.log.clear();
+  assert(m.switchPreset(same, NULL, true).empty());
+  const std::vector<std::string> want = {
+    "h", "g out 1 0.0000", "g out 4 0.0000", waitLine(),  // every audible Output down, empty difference
+    holdLine(),                                            // the silence lasts MATRIX_DIP_MS in all
+    "g out 1 0.5012", "g out 4 1.0000" };
+  if (port.log != want)
+    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
+  assert(port.log == want);
+}
+
+static void dipSwitchToAnotherPresetHasTheSameShape()
+{
+  OrderPort port;
+  MatrixModel m(port, 2, 8, 2);
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":1,\"mute\":false,\"gain\":-6}").empty());
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":4,\"mute\":false}").empty());
+  // Output 2: one more PEQ and polarity; Output 5: no difference, dips all the same
+  const std::string next = presetWith(m, 2, "{\"ch\":\"out\",\"idx\":1,\"slot\":{\"op\":\"add\",\"freq\":1000,\"gain\":6},\"polarity\":true}");
+  port.log.clear();
+  assert(m.switchPreset(next, NULL, true).empty());
+  const std::vector<std::string> want = {
+    "h", "g out 1 0.0000", "g out 4 0.0000", waitLine(),
+    "p 1 1", "b out 1 0",                                // the difference inside the hold
+    holdLine(),
+    "g out 1 0.5012", "g out 4 1.0000" };
+  if (port.log != want)
+    for (size_t i = 0; i < port.log.size(); i++) fprintf(stderr, "%s\n", port.log[i].c_str());
+  assert(port.log == want);
+}
+
+// The Baseline (a slot without a file) dips like any Preset; with every Output muted
+// nothing ramps, but the wait and the hold stay.
+static void dipSwitchToDefaultsDipsToo()
+{
+  OrderPort port;
+  MatrixModel m(port, 2, 8, 2);
+  m.switchToDefaults(NULL, true);
+  assert(port.log == std::vector<std::string>({ "h", waitLine(), holdLine() }));
+  assert(patch(m, "{\"ch\":\"out\",\"idx\":0,\"mute\":false}").empty());
+  port.log.clear();
+  m.switchToDefaults(NULL, true);
+  assert(port.log == std::vector<std::string>({ "h", "g out 0 0.0000", waitLine(), holdLine() }));
 }
 
 // Import (Export's inverse): a Preset file replaces the active Preset through the
@@ -3424,6 +3495,9 @@ int main()
   presetSwitchRampsOnlyAudibleChannels();
   failedPresetSwitchWritesNothing();
   switchToDefaultsTakesTheSharedRamp();
+  dipSwitchToTheSamePresetDipsEveryAudibleOutput();
+  dipSwitchToAnotherPresetHasTheSameShape();
+  dipSwitchToDefaultsDipsToo();
   importReplacesTheActivePresetThroughTheSharedRampAndIsAutosaved();
   invalidImportIsRejectedWithoutChangingState();
   rejectedImportKeepsTheUndoOfTheLastEdit();

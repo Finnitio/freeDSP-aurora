@@ -25,6 +25,8 @@ struct CountingPort : MatrixPort
   void writeDelay(int, int) override { writes++; }
   void writeSpdifOut(uint32_t, uint32_t) override { writes++; }
   void waitMs(int) override {}
+  void startHold() override {}
+  void endHold(int) override {}
   void writeBiquad(MatrixChannelKind, int, int, const float*, const float*) override { writes++; biquads++; }
   void writeAddOn(const MatrixAddOn&) override { writes++; }
 };

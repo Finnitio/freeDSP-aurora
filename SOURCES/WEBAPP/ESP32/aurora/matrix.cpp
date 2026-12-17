@@ -17,7 +17,8 @@
 
 namespace
 {
-enum OpType { OP_GAIN, OP_ROUTE, OP_SOURCE, OP_BIQUAD, OP_POLARITY, OP_DELAY, OP_WAIT, OP_SPDIF, OP_ADDON };
+enum OpType { OP_GAIN, OP_ROUTE, OP_SOURCE, OP_BIQUAD, OP_POLARITY, OP_DELAY, OP_WAIT, OP_SPDIF, OP_ADDON,
+              OP_HOLD_START, OP_HOLD_END };
 
 struct Op
 {
@@ -25,7 +26,8 @@ struct Op
   MatrixChannelKind kind;
   int idx;
   double gain;   // OP_GAIN: linear
-  uint32_t sel;  // OP_ROUTE: route, OP_SOURCE: source code, OP_BIQUAD: stage, OP_POLARITY: 0/1, OP_DELAY: samples
+  uint32_t sel;  // OP_ROUTE: route, OP_SOURCE: source code, OP_BIQUAD: stage, OP_POLARITY: 0/1, OP_DELAY: samples,
+                 // OP_WAIT, OP_HOLD_END: ms
   float a[3], b[3];  // OP_BIQUAD
   uint32_t sel2;     // OP_SPDIF: right code (sel = left code)
   MatrixAddOn addOn;  // OP_ADDON
@@ -45,6 +47,8 @@ public:
   void writePolarity( int out, bool invert ) override { ops.push_back( { OP_POLARITY, MATRIX_OUT, out, 0.0, invert ? 1u : 0u, {}, {} } ); }
   void writeDelay( int out, int samples ) override { ops.push_back( { OP_DELAY, MATRIX_OUT, out, 0.0, (uint32_t)samples, {}, {} } ); }
   void waitMs( int ms ) override { ops.push_back( { OP_WAIT, MATRIX_OUT, 0, 0.0, (uint32_t)ms, {}, {} } ); }
+  void startHold( void ) override { ops.push_back( { OP_HOLD_START, MATRIX_OUT, 0, 0.0, 0, {}, {} } ); }
+  void endHold( int ms ) override { ops.push_back( { OP_HOLD_END, MATRIX_OUT, 0, 0.0, (uint32_t)ms, {}, {} } ); }
   void writeSpdifOut( uint32_t left, uint32_t right ) override { ops.push_back( { OP_SPDIF, MATRIX_OUT, 0, 0.0, left, {}, {}, right } ); }
   void writeAddOn( const MatrixAddOn& cfg ) override { ops.push_back( { OP_ADDON, MATRIX_OUT, 0, 0.0, 0, {}, {}, 0, cfg } ); }
   void writeBiquad( MatrixChannelKind kind, int idx, int stage, const float a[3], const float b[3] ) override
@@ -91,6 +95,7 @@ void writeWord( uint16_t addr, uint32_t w )
 
 void execOps( const OpList& ops )
 {
+  uint32_t holdStart = 0;  // millis() of the last OP_HOLD_START
   for( size_t ii = 0; ii < ops.size(); ii++ )
   {
     const Op& op = ops[ii];
@@ -100,6 +105,16 @@ void execOps( const OpList& ops )
       writeWord( matrixMeta.outroute[op.idx], op.sel );
     else if( op.type == OP_WAIT )
       vTaskDelay( pdMS_TO_TICKS( op.sel ) );  // runs on the I2C worker, never in a web handler
+    else if( op.type == OP_HOLD_START )
+      holdStart = millis();
+    else if( op.type == OP_HOLD_END )
+    {
+      const uint32_t held = millis() - holdStart;
+      if( held < op.sel )
+        vTaskDelay( pdMS_TO_TICKS( op.sel - held ) );
+      else
+        Serial.printf( "[WARN] matrix: dip write took %u ms, longer than the %u ms dip\n", (unsigned)held, (unsigned)op.sel );
+    }
     else if( op.type == OP_POLARITY )
       writeWord( matrixMeta.outpol[op.idx], op.sel );
     else if( op.type == OP_DELAY )
@@ -328,7 +343,7 @@ void matrixWriteBaseline( void )
   execOps( ops );
 }
 
-void matrixLoadPreset( void )
+void matrixLoadPreset( bool dip )
 {
   if( !model )
     return;
@@ -378,12 +393,12 @@ void matrixLoadPreset( void )
     // only the difference, inside the shared ramp; a failed load writes nothing
     keepStored = false;
     if( err.empty() )
-      model->switchPreset( file, &addOn );
+      model->switchPreset( file, &addOn, dip );
     else
     {
       Serial.print( F("matrix: using defaults: ") );
       Serial.println( err.c_str() );
-      model->switchToDefaults( &addOn );
+      model->switchToDefaults( &addOn, dip );
       keepStored = stored;  // an existing file stays as it is; edits are not autosaved
     }
     model->setPreset( currentPreset );

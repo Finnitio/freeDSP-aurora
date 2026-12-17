@@ -23,6 +23,8 @@ struct NullPort : MatrixPort
   void writeDelay(int, int) override {}
   void writeSpdifOut(uint32_t, uint32_t) override {}
   void waitMs(int) override {}
+  void startHold() override {}
+  void endHold(int) override {}
   void writeBiquad(MatrixChannelKind, int, int, const float*, const float*) override {}
   void writeAddOn(const MatrixAddOn&) override {}
 };
