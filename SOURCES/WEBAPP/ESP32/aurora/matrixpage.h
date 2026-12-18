@@ -153,6 +153,7 @@ body.wide #top .slot{margin:0}
 <div id="trun" style="display:none">
 <h2 id="tround"></h2>
 <div id="tlabels" class="row"></div>
+<button id="tnext" class="wide" onclick="abNext()">Next</button>
 <div class="row"><button id="tvote" onclick="abVote()">This one is best</button><button onclick="abEnd()">Abort</button></div>
 <p>Reloading the page ends the test without switching back to the previous Preset.</p>
 </div>
@@ -736,15 +737,15 @@ function abTick(i){var j=abSel.indexOf(i);if(j<0)abSel.push(i);else abSel.splice
 function abClose(){abEl("abt").style.display="none";}
 // The running test, null otherwise: pre = ticked slots (ascending), n = Rounds, votes = per Round the
 // index into pre of the chosen Preset, order = label -> index into pre, cur = label playing (-1: none
-// yet this Round), back = Preset to switch back to, sw = the last switch (the switch back waits for it).
+// yet this Round), last = label picked last this Round (-1: none), busy = its switch runs, back = Preset to switch back to, sw = the last switch (the switch back waits for it).
 // While it runs the overlay covers the page and post() sends no edit, so Autosave cannot write into a
 // Preset under test; only the Master volume (not part of a Preset) stays usable.
 var ab=null;
 function abStart(){
   if(abSel.length<2||switching)return;
   var n=Math.max(3,Math.min(50,parseInt(abEl("trounds").value)||10));
-  ab={pre:abSel.slice().sort(function(a,b){return a-b;}),n:n,votes:[],order:[],cur:-1,back:activePreset};
-  abShow("trun");abEl("tround").textContent="Waiting for the DSP...";abEl("tlabels").innerHTML="";abEl("tvote").disabled=true;
+  ab={pre:abSel.slice().sort(function(a,b){return a-b;}),n:n,votes:[],order:[],cur:-1,last:-1,back:activePreset};
+  abShow("trun");abEl("tround").textContent="Waiting for the DSP...";abEl("tlabels").innerHTML="";abEl("tvote").disabled=abEl("tnext").disabled=true;
   var t=ab;
   t.sw=waitIdle().then(function(){t.back=activePreset;if(!t.end)abRound();},
    function(){if(!t.end){ab=null;abShow("tset");abTicks();}});  // the DSP is idle, the active Preset settled
@@ -754,21 +755,23 @@ function shuffle(a){  // Fisher-Yates
   for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),x=a[i];a[i]=a[j];a[j]=x;}
   return a;
 }
-function abRound(){ab.order=shuffle(ab.pre.map(function(p,i){return i;}));ab.cur=-1;abDraw();}
+function abRound(){ab.order=shuffle(ab.pre.map(function(p,i){return i;}));ab.cur=ab.last=-1;abDraw();}
 function abDraw(){
   abEl("tround").textContent="Round "+(ab.votes.length+1)+"/"+ab.n;
   abEl("tlabels").innerHTML=ab.order.map(function(x,i){
     return "<button class='"+(i==ab.cur?"on":"")+"' onclick='abPick("+i+")'>"+(i+1)+"</button>";}).join("");
-  abEl("tvote").disabled=ab.cur<0;
+  abEl("tvote").disabled=ab.cur<0;abEl("tnext").disabled=!!ab.busy;
 }
 // A label plays the Preset behind it through the normal switch with the dip, so the label of the Preset
 // already playing sounds like any other; it is current only once that has loaded.
 function abPick(i){
   if(!ab||ab.end||switching)return;
   var t=ab,r=t.votes.length,p=t.pre[t.order[i]];
-  t.cur=-1;abDraw();
-  t.sw=preset(p,true).then(function(){if(!t.end&&t.votes.length==r&&activePreset==p){t.cur=i;abDraw();}});
+  t.cur=-1;t.last=i;t.busy=true;abDraw();
+  t.sw=preset(p,true).then(function(){t.busy=false;if(t.end)return;if(t.votes.length==r&&activePreset==p)t.cur=i;abDraw();});
 }
+// Next: the label after the one picked last this Round, label 1 first; 2 Presets toggle, more go round.
+function abNext(){if(ab&&!ab.busy)abPick((ab.last+1)%ab.order.length);}
 function abVote(){
   if(!ab||ab.end||ab.cur<0||switching)return;
   ab.votes.push(ab.order[ab.cur]);
@@ -777,7 +780,7 @@ function abVote(){
 // Last Round or Abort: switch back to the remembered Preset, then hand the Votes to the Evaluation.
 function abEnd(){
   var t=ab;if(!t||t.end)return;
-  t.end=true;abEl("tround").textContent="Switching back...";abEl("tlabels").innerHTML="";abEl("tvote").disabled=true;
+  t.end=true;abEl("tround").textContent="Switching back...";abEl("tlabels").innerHTML="";abEl("tvote").disabled=abEl("tnext").disabled=true;
   t.sw.then(function(){return preset(t.back);}).then(function(){ab=null;drawPresets(activePreset);abClose();abResult(t.pre,t.votes,t.n);});
 }
 // Evaluation: pre = the ticked Preset slots (0-3 = A-D, ascending), votes = per Round the index into

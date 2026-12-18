@@ -1820,6 +1820,76 @@ async function presetTestTests() {
   assert.strictEqual(context.activePreset, 1);
   assert.deepStrictEqual(ended.map((e) => [e.pre, e.votes]), [[[0, 3], [0]]], "an abort hands over the Votes so far");
 
+  // Next: steps through the labels in order, each step a normal label pick with the dip. 2 Presets:
+  // it toggles; a new Round starts at label 1; disabled while its switch runs.
+  ended.length = 0;
+  const lit = () => buttons("tlabels").map((b) => b.on).indexOf(true) + 1;
+  const next = async () => {
+    assert(!element("tnext").disabled, "Next is clickable");
+    sent.length = 0;
+    context.abNext();
+    await settle();
+    assert.deepStrictEqual(dips(), [true], "Next switches with the dip");
+    return switches()[0];
+  };
+  context.abOpen();
+  click("tpre", "A");
+  click("tpre", "D");
+  context.abStart();
+  await settle();
+  assert(/<button id="tnext"[^>]*>Next<\/button>/.test(header), "a Next button below the labels");
+  behind = await reveal();
+  const tog = [];
+  for (let i = 0; i < 3; i++) { tog.push(await next()); tog.push(lit()); }
+  assert.deepStrictEqual(tog, [behind[0], 1, behind[1], 2, behind[0], 1], "2 Presets: Next toggles 1, 2, 1");
+  context.abVote();
+  await settle();
+  assert.deepStrictEqual(ended, [], "the test goes on");
+  behind = await reveal();  // labels reshuffled; reveal() ends on label 2
+  assert.strictEqual(lit(), 2);
+  await next();
+  assert.strictEqual(lit(), 1, "Next goes on from the lit label");
+  context.abVote();
+  await settle();
+  sent.length = 0;
+  held = true;
+  context.abNext();
+  await settle();
+  assert.deepStrictEqual(switches().length, 1, "the first Next of a Round plays a label");
+  assert(element("tnext").disabled, "Next is disabled while its switch runs");
+  context.abNext();
+  await settle();
+  assert.strictEqual(switches().length, 1, "a Next during a switch sends nothing");
+  held();
+  held = null;
+  await settle();
+  assert.strictEqual(lit(), 1, "the first Next of a Round plays label 1");
+  assert(!element("tnext").disabled, "Next is enabled again once the label has loaded");
+  const slot = switches()[0];
+  context.abVote();
+  await settle();
+  assert.strictEqual([0, 3][context.ab.votes.at(-1)], slot,
+    "a Vote after Next counts for the Preset behind the lit label");
+  context.abEnd();
+  await settle();
+
+  // 4 Presets: Next cycles 1 -> 2 -> 3 -> 4 -> 1 and goes on from a label clicked directly.
+  context.presetUsed = [true, true, true, true];
+  context.abOpen();
+  ["A", "B", "C", "D"].forEach((x) => click("tpre", x));
+  context.abStart();
+  await settle();
+  const cyc = [];
+  for (let i = 0; i < 5; i++) { await next(); cyc.push(lit()); }
+  assert.deepStrictEqual(cyc, [1, 2, 3, 4, 1], "4 Presets: Next cycles through the labels");
+  click("tlabels", "3");
+  await settle();
+  await next();
+  assert.strictEqual(lit(), 4, "after label 3, Next plays label 4");
+  context.abEnd();
+  await settle();
+  context.presetUsed = [true, true, false, true];
+
   // Every shuffle is a permutation, and every label gets every Preset over many Rounds.
   const seen = [new Set(), new Set(), new Set()];
   for (let i = 0; i < 200; i++) {
