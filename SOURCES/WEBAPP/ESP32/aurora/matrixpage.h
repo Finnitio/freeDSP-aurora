@@ -655,8 +655,8 @@ function mag(f){
 function plot(){
   var cv=document.getElementById("plot");
   if(cv.clientWidth&&cv.width!=cv.clientWidth)cv.width=cv.clientWidth;  // draw at the shown width: no stretched labels
-  // 20 Hz - 20 kHz over the width, R dB over the height, 25 dB per decade: the height follows the width.
-  var W=cv.width,R=24,H=Math.round(W/3*R/25),i,f,d,db=[];
+  // 20 Hz - 20 kHz over the width, R dB over the height, 20 dB per decade: the height follows the width.
+  var W=cv.width,R=18,H=Math.round(W/3*R/20),i,f,d,db=[];
   if(cv.height!=H)cv.height=H;
   if(cf)for(i=0;i<=240;i++)db[i]=mag(20*Math.pow(1000,i/240));
   // Top: the curve's maximum rounded up to the next 3 dB line (0 dB without a response yet); the

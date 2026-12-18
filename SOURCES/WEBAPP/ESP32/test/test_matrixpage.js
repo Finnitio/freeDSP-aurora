@@ -189,24 +189,24 @@ function plotAxisTests() {
   const near = (a, b, msg) => assert(Math.abs(a - b) < 1e-6, msg + ": " + a + " vs " + b);
   const ys = (p) => p.curve.flatMap((l) => l.points.map(([, y]) => y));
   const labels = (p) => p.texts.map((t) => t.text).filter((t) => / dB$/.test(t));
-  // 25 dB per decade: 3 decades over the width, 24 dB over the height.
+  // 20 dB per decade: 3 decades over the width, 18 dB over the height.
   const flat = drawPlot(() => 4.2);
-  assert.strictEqual(flat.cv.height, 192, "600 px wide: 3 decades of 200 px, 24 dB of 192 px");
-  assert.strictEqual(drawPlot(() => 0, 1568).cv.height, 502, "the height follows the shown width");
-  // The top is the curve's maximum rounded up to the next 3 dB line, the range 24 dB below it.
-  ys(flat).forEach((y) => near(y, 192 * 1.8 / 24, "4.2 dB lies 1.8 dB under the +6 dB top"));
-  assert.deepStrictEqual(labels(flat), ["6 dB", "0 dB", "-6 dB", "-12 dB", "-18 dB"]);
+  assert.strictEqual(flat.cv.height, 180, "600 px wide: 3 decades of 200 px, 18 dB of 180 px");
+  assert.strictEqual(drawPlot(() => 0, 1568).cv.height, 470, "the height follows the shown width");
+  // The top is the curve's maximum rounded up to the next 3 dB line, the range 18 dB below it.
+  ys(flat).forEach((y) => near(y, 180 * 1.8 / 18, "4.2 dB lies 1.8 dB under the +6 dB top"));
+  assert.deepStrictEqual(labels(flat), ["6 dB", "0 dB", "-6 dB", "-12 dB"]);
   ys(drawPlot(() => 3)).forEach((y) => near(y, 0, "a maximum on a 3 dB line is the top"));
   const neg = drawPlot(() => -7.5);
-  ys(neg).forEach((y) => near(y, 192 * 1.5 / 24, "a negative maximum: the top is -6 dB"));
-  assert.deepStrictEqual(labels(neg), ["-6 dB", "-12 dB", "-18 dB", "-24 dB", "-30 dB"]);
+  ys(neg).forEach((y) => near(y, 180 * 1.5 / 18, "a negative maximum: the top is -6 dB"));
+  assert.deepStrictEqual(labels(neg), ["-6 dB", "-12 dB", "-18 dB", "-24 dB"]);
   const peak = drawPlot((f) => (f > 900 && f < 1100 ? 10 : -3));
   assert.strictEqual(labels(peak)[0], "12 dB", "the top follows the highest point of the curve");
   // Labels stay inside the plot, the top one under its line.
-  flat.texts.forEach((t) => assert(t.y > 0 && t.y <= 192, "label " + t.text + " inside the plot"));
+  flat.texts.forEach((t) => assert(t.y > 0 && t.y <= 180, "label " + t.text + " inside the plot"));
   // No response yet: the default range has 0 dB as its top. The frequency axis stays 20 Hz - 20 kHz.
   const none = drawPlot(null);
-  assert.deepStrictEqual(labels(none), ["0 dB", "-6 dB", "-12 dB", "-18 dB", "-24 dB"]);
+  assert.deepStrictEqual(labels(none), ["0 dB", "-6 dB", "-12 dB", "-18 dB"]);
   const f100 = none.texts.find((t) => t.text === 100);
   assert(Math.abs(f100.x - 2 - 139.794) < 1e-3, "100 Hz lies log10(5) = 0.699 of 3 decades into 600 px");
 }
@@ -214,7 +214,7 @@ function plotAxisTests() {
 // Grid: major lines (labelled) every 6 dB and at 100, 1k, 10k; minor lines (fainter, no label)
 // every 3 dB in between and at 2-9 x each decade.
 function plotGridTests() {
-  const p = drawPlot(() => 4.2), H = p.cv.height, W = p.cv.width;  // top +6 dB, bottom -18 dB
+  const p = drawPlot(() => 4.2), H = p.cv.height, W = p.cv.width;  // top +6 dB, bottom -12 dB
   const grid = p.lines.filter((l) => l.style != CURVE);
   const styles = [...new Set(grid.map((l) => l.style))];
   assert.strictEqual(styles.length, 2, "major and minor lines look different: " + styles);
@@ -223,14 +223,14 @@ function plotGridTests() {
   const minor = styles.find((s) => s != major);
   const at = (style, horizontal) => grid.filter((l) => l.style == style && (l.points[0][1] == l.points[1][1]) == horizontal)
     .map((l) => (horizontal ? l.points[0][1] : l.points[0][0]));
-  const dB = (y) => Math.round((6 - 24 * y / H) * 1000) / 1000;
-  assert.deepStrictEqual(at(major, true).map(dB), [6, 0, -6, -12, -18]);
-  assert.deepStrictEqual(at(minor, true).map(dB), [3, -3, -9, -15]);
+  const dB = (y) => Math.round((6 - 18 * y / H) * 1000) / 1000;
+  assert.deepStrictEqual(at(major, true).map(dB), [6, 0, -6, -12]);
+  assert.deepStrictEqual(at(minor, true).map(dB), [3, -3, -9]);
   assert.deepStrictEqual(at(major, false).map(Hz), [100, 1000, 10000]);
   assert.deepStrictEqual(at(minor, false).map(Hz),
     [20, 30, 40, 50, 60, 70, 80, 90, 200, 300, 400, 500, 600, 700, 800, 900,
      2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 20000]);
-  assert.strictEqual(p.texts.length, 3 + 5, "only the major lines are labelled");
+  assert.strictEqual(p.texts.length, 3 + 4, "only the major lines are labelled");
 }
 
 // ---- Naming (GLOSSARY): the page says Input channels and Output channels, never Bus.
